@@ -84,6 +84,16 @@ func markInvoicePaid(ctx context.Context, invoiceID string) error {
 }
 ```
 
+Install it with `go get github.com/muhadev/hookeep`.
+
+## Guides
+
+- [Getting started](docs/getting-started.md): receive your first webhook on your own computer
+- [Adding a provider](docs/adding-a-provider.md): signatures, event types and choosing a key
+- [Going to production](docs/production.md): a checklist, replacing secrets, stopping safely and what to watch
+
+## Providers
+
 To support another provider, add another source with its own verifier, type and key.
 
 | Provider sends | Use |
@@ -173,6 +183,8 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 ## Requirements
 
 Supports the two latest Go releases, currently 1.26 and 1.27.
+
+Before v1.0, a new minor version may change the API. The [changelog](CHANGELOG.md) says how to update. To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

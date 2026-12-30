@@ -10,4 +10,4 @@ Include the version or commit, what an attacker could do, and steps to reproduce
 
 ## Supported versions
 
-hookeep has no release yet. Once it does, fixes will go into the latest release.
+Security fixes go into the latest release only. There is no release yet.

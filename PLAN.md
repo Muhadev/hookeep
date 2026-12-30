@@ -124,13 +124,15 @@ Tag `v0.1.0-beta.1`.
 ## Phase 4: Launch (rest of L)
 
 **Build**
-- Guides: quick start, choosing a key, saving and processing events (including with River), rotating secrets, going to production.
-- Release workflow with protected tags.
-- Changelog, supported versions and how to report a vulnerability.
+- [x] Guides: getting started, adding a provider (including choosing a key), going to production (including replacing secrets).
+- [x] Changelog, contributor notes, supported versions and how to report a vulnerability.
+- [x] Release workflow. It has not run yet, because nothing has been tagged.
 
 **Done when**
-- Three outside developers have used it.
-- A fresh project can install it from the public Go proxy and run the quick start.
+- [ ] The open items in Phases 2 and 3 are closed.
+- [ ] `v*` tags are protected in the repo settings.
+- [ ] Three outside developers have used it.
+- [ ] A fresh project can install it from the public Go proxy and run the quick start.
 
 Tag `v0.1.0`.
 

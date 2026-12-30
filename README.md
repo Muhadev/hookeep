@@ -2,7 +2,7 @@
 
 Receive and verify webhooks from any provider, inside your own Go app.
 
-> **Status: early development, no release yet.** Receiving and verifying webhooks works. The API may still change. [Feedback on the design](https://github.com/Muhadev/hookeep/issues) is welcome. See the [plan](PLAN.md).
+> **Status: alpha.** Ready to try, but not for production yet. The API may still change. [Feedback on the design](https://github.com/Muhadev/hookeep/issues) is welcome. See the [plan](PLAN.md).
 
 **Delivery is at least once: your handler may run twice for the same event.** Providers resend events and apps crash halfway through work, so write handlers that are safe to repeat.
 

@@ -10,4 +10,4 @@ Include the version or commit, what an attacker could do, and steps to reproduce
 
 ## Supported versions
 
-Security fixes go into the latest release only. There is no release yet.
+Security fixes go into the latest release only.

@@ -58,9 +58,7 @@ type SourceConfig struct {
 }
 
 // Source receives webhooks from one provider. It is an [http.Handler].
-type Source struct {
-	config SourceConfig
-}
+type Source struct{}
 
 // Source adds a provider. It returns an error if a field is missing, a secret
 // is empty or the name is already used, so mistakes surface at startup.

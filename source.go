@@ -67,15 +67,21 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
 		return http.StatusMethodNotAllowed
 	}
 
-	select {
-	case s.keeper.slots <- struct{}{}:
-		defer func() { <-s.keeper.slots }()
-	default:
-		log(slog.LevelWarn, "rejected a webhook: too many at once")
-		return http.StatusServiceUnavailable
+	// Anyone can send a request, so nothing here may let a slow or unverified
+	// client stop other webhooks. Small bodies are read without a limit, since
+	// a waiting client then costs little more than its connection.
+	limited := http.MaxBytesReader(w, r.Body, s.keeper.maxBodyBytes)
+	body, err := io.ReadAll(io.LimitReader(limited, smallBodyBytes))
+	if err == nil && len(body) == smallBodyBytes {
+		if !acquire(s.keeper.largeSlots) {
+			log(slog.LevelWarn, "rejected a webhook: too many large bodies at once")
+			return http.StatusServiceUnavailable
+		}
+		defer release(s.keeper.largeSlots)
+		var rest []byte
+		rest, err = io.ReadAll(limited)
+		body = append(body, rest...)
 	}
-
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.keeper.maxBodyBytes))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			log(slog.LevelWarn, "rejected a webhook: body is too large")
@@ -84,6 +90,12 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
 		log(slog.LevelWarn, "rejected a webhook: body could not be read")
 		return http.StatusBadRequest
 	}
+
+	if !acquire(s.keeper.slots) {
+		log(slog.LevelWarn, "rejected a webhook: too many at once")
+		return http.StatusServiceUnavailable
+	}
+	defer release(s.keeper.slots)
 	request := Request{URL: r.URL, Header: r.Header, Body: body}
 
 	if err := s.config.Verifier.Verify(r.Context(), request); err != nil {
@@ -127,6 +139,18 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
 	}
 	return http.StatusOK
 }
+
+// acquire takes a place in a limit, or reports false if it is full.
+func acquire(slots chan struct{}) bool {
+	select {
+	case slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func release(slots chan struct{}) { <-slots }
 
 // reason describes why a request was rejected. Errors from custom code may
 // contain request data, so their text is left out.

@@ -11,6 +11,10 @@ import (
 const (
 	defaultMaxBodyBytes  = 1 << 20
 	defaultMaxConcurrent = 100
+
+	// smallBodyBytes is how much of a body is read before the request counts
+	// towards any limit. Most webhooks are smaller.
+	smallBodyBytes = 32 << 10
 )
 
 // Config holds the settings shared by every source. The zero value is usable.
@@ -24,10 +28,14 @@ type Config struct {
 	// a 413 response. The default is 1 MiB.
 	MaxBodyBytes int64
 
-	// MaxConcurrent is the most requests handled at once. Requests over the
-	// limit get a 503 response, so the provider resends them. The default is
-	// 100. Set ReadTimeout on your [net/http.Server] too, or slow clients can
-	// hold every place.
+	// MaxConcurrent is the most webhooks verified and handled at once. Requests
+	// over the limit get a 503 response, so the provider resends them. The
+	// default is 100.
+	//
+	// A request counts once its body has been read, so slow clients can't block
+	// webhooks. Bodies over 32 KiB also need a place in a second limit of the
+	// same size while they are read, because they use more memory. Set
+	// ReadTimeout on your [net/http.Server] to disconnect slow clients.
 	MaxConcurrent int
 }
 
@@ -37,6 +45,7 @@ type Keeper struct {
 	logger       *slog.Logger
 	maxBodyBytes int64
 	slots        chan struct{} // Holds one value per request being handled.
+	largeSlots   chan struct{} // Holds one value per large body in memory.
 
 	mu    sync.Mutex
 	names map[string]bool
@@ -63,6 +72,7 @@ func New(config Config) (*Keeper, error) {
 		logger:       config.Logger,
 		maxBodyBytes: config.MaxBodyBytes,
 		slots:        make(chan struct{}, config.MaxConcurrent),
+		largeSlots:   make(chan struct{}, config.MaxConcurrent),
 		names:        make(map[string]bool),
 	}, nil
 }

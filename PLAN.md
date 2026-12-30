@@ -47,7 +47,7 @@ hookeep is a public, unauthenticated endpoint inside someone's app, often handli
 | Leaks | Never log secrets, signatures, payloads, or handler error and panic text, which often contain payload data. Response bodies are generic |
 | Supply chain | No core dependencies, pinned CI actions, least-privilege CI tokens |
 
-Request order, fixed and tested: method, concurrency limit, body limit, verify, extract type, route, extract key, handle, respond. The key is read after routing so that ignored event types with a different shape get 200, not a 400 that makes the provider resend them.
+Request order, fixed and tested: method, body limit, concurrency limit, verify, extract type, route, extract key, handle, respond. The key is read after routing so that ignored event types with a different shape get 200, not a 400 that makes the provider resend them.
 
 **Definition of done for every phase:** tests pass with `-race` on Go 1.26 and 1.27; `go vet`, `staticcheck` and `govulncheck` are clean; every new public name has a doc comment; the log-leak test passes; and the change has had a security review.
 
@@ -114,8 +114,10 @@ Provider details came from search results over the official docs, not a full rea
 - Security pass: longer fuzzing, a check of every row in the security model, and a review by someone who didn't write the code.
 
 **Done when**
-- Every security rule links to the test or doc that covers it.
-- No high-severity finding is open.
+- [x] Every security rule links to the test or doc that covers it: [docs/security.md](docs/security.md).
+- [x] Load, leak, fault, shutdown and Postgres tests pass: [docs/benchmarks.md](docs/benchmarks.md).
+- [ ] Someone who didn't write the code has reviewed its security.
+- [x] No known high-severity finding is open. One was found and fixed: a few stalled connections could block every webhook.
 
 Tag `v0.1.0-beta.1`.
 

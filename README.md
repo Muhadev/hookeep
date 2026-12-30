@@ -162,8 +162,11 @@ func TestStripe(t *testing.T) {
 - A missing verifier or empty secret stops your app at startup.
 - hookeep never logs secrets, signatures, payloads or the text of handler errors. Log what you need inside your handler.
 - An attacker who captures a request can send it to you again: within 5 minutes if the signature has a timestamp, at any time if it doesn't. The unique constraint above stops it from being saved twice.
+- Slow or stalled clients can't block real webhooks. Set `ReadTimeout` on your server, as in the example, to disconnect them.
 - A source accepts several secrets at once, so you can replace one without downtime.
 - The core uses only the standard library.
+
+See [docs/security.md](docs/security.md) for the threats covered, the tests behind each claim and what your app must do. [docs/benchmarks.md](docs/benchmarks.md) has performance numbers.
 
 Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 

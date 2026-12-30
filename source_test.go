@@ -125,7 +125,7 @@ func TestResponses(t *testing.T) {
 			if tt.status != 200 && tt.status != 405 && ts.logs.Len() == 0 {
 				t.Error("nothing was logged")
 			}
-			if len(ts.keeper.slots) != 0 {
+			if len(ts.keeper.slots) != 0 || len(ts.keeper.largeSlots) != 0 {
 				t.Error("the request kept its place in the concurrency limit")
 			}
 		})

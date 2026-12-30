@@ -185,9 +185,8 @@ func matchHMAC(algorithm Algorithm, secrets Secrets, signatures [][]byte, parts 
 
 // HMAC verifies a header that holds an HMAC of the request body.
 //
-// The signature has no timestamp, so a captured request stays valid. Only
-// duplicate detection, which needs storage, protects against it being sent
-// again.
+// The signature has no timestamp, so a captured request stays valid forever.
+// Only your own check for duplicate keys protects against it being sent again.
 type HMAC struct {
 	Header    string
 	Prefix    string // Text before the signature, such as "sha256=". Optional.

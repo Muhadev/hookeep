@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// maxValueBytes limits event types, keys and source names. Stores can rely on
+// maxValueBytes limits event types, keys and source names. Apps can rely on
 // it when choosing column types.
 const maxValueBytes = 255
 

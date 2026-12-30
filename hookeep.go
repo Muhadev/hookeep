@@ -71,7 +71,7 @@ func New(config Config) (*Keeper, error) {
 // is required.
 type SourceConfig struct {
 	// Name identifies the source, for example "stripe". Event keys are unique
-	// within a source, so don't change the name once events are stored.
+	// within a source, so don't change the name once you have saved events.
 	Name string
 
 	// Verifier checks that a request really came from the provider.
@@ -149,9 +149,8 @@ type permanentError struct{ err error }
 func (e *permanentError) Error() string { return e.err.Error() }
 func (e *permanentError) Unwrap() error { return e.err }
 
-// Permanent marks err as one that trying again cannot fix. The event is not
-// retried, and without storage the provider gets a 200 response so that it
-// stops resending. Permanent(nil) returns nil.
+// Permanent marks err as one that trying again cannot fix. The provider gets a
+// 200 response so that it stops resending. Permanent(nil) returns nil.
 func Permanent(err error) error {
 	if err == nil {
 		return nil

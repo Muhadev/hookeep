@@ -93,6 +93,16 @@ To support another provider, add another source with its own verifier, type and 
 | The secret itself | `hookeep.SharedSecret`, which is weaker: read its docs first |
 | Something else | `hookeep.VerifierFunc` with your own function |
 
+Ready-made examples:
+
+| Provider | Example | Notes |
+|---|---|---|
+| Stripe | [examples/quickstart](examples/quickstart/main.go) | |
+| Paystack | [examples/paystack](examples/paystack/main.go) | Current and deprecated signatures |
+| Flutterwave | [examples/flutterwave](examples/flutterwave/main.go) | v4 and v3 APIs |
+
+These follow each provider's docs but have not been tried against real webhooks yet.
+
 If events have no unique ID, build a key from several fields: `hookeep.Join(hookeep.FromJSON("event"), hookeep.FromJSON("data", "id"))`.
 
 ## Saving and processing events
@@ -114,6 +124,23 @@ func saveEvent(ctx context.Context, event hookeep.Event) error {
 ```
 
 This example is for Postgres and needs a unique constraint on `(source, event_key)`, so a resent event is saved only once. If saving fails, return the error: hookeep responds 500 and the provider resends.
+
+## Testing your setup
+
+A wrong key makes your app drop real events. Before going live, record a few webhooks from the provider's test mode and check your source against them:
+
+```go
+func TestStripe(t *testing.T) {
+	hookeeptest.Check(t, stripeConfig, hookeeptest.Sample{
+		Name:   "invoice paid",
+		Header: http.Header{"Stripe-Signature": {"t=1700000000,v1=..."}},
+		Body:   body, // The exact bytes that Stripe sent.
+		SentAt: time.Unix(1700000000, 0),
+	})
+}
+```
+
+`Check` fails if a webhook is rejected, if two different events share a key, or if a resent event gets a new key.
 
 ## Responses
 

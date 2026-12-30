@@ -140,8 +140,8 @@ func (f failure) Error() string { return string(f) }
 // tried again, unless the error is wrapped with [Permanent]. hookeep doesn't log
 // the error's text, which may contain payload data, so log what you need.
 //
-// Without storage the handler runs during the request, and ctx is cancelled if
-// the provider disconnects.
+// The handler runs during the request, and ctx is cancelled if the provider
+// disconnects.
 type HandlerFunc func(ctx context.Context, event Event) error
 
 type permanentError struct{ err error }

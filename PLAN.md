@@ -2,7 +2,7 @@
 
 hookeep is a Go library that receives, verifies and reliably processes webhooks from any provider, inside the developer's own app.
 
-Letters (A to L) are the work pieces and R1 to R10 are the requirements from the project brief. Items marked **new** are not in the brief; see [Proposed additions](#proposed-additions).
+Letters (A to L) are the work pieces and R1 to R10 are the requirements from the project brief. Items marked **new** were added to the brief; see [Additions to the brief](#additions-to-the-brief).
 
 ## Phases at a glance
 
@@ -220,9 +220,9 @@ Tag `v0.1.0-beta.2`.
 
 Tag `v0.1.0`.
 
-## Proposed additions
+## Additions to the brief
 
-These are not in the brief. The phases above assume them.
+These were agreed after the brief was written.
 
 | Addition | Phase | Why |
 |---|---|---|
@@ -233,7 +233,7 @@ These are not in the brief. The phases above assume them.
 
 ## Your next steps
 
-1. Confirm the module path and the proposed additions.
+1. Show the README to two Go developers and ask them to explain what hookeep does. This closes Phase 0.
 2. Turn on private vulnerability reporting in the repo's security settings. It is currently off.
 3. Create test-mode accounts for the three providers, ready for Phase 2.
 

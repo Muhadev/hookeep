@@ -70,7 +70,7 @@ hookeep is a public, unauthenticated endpoint inside someone's app, often handli
 | Data at rest | Payloads can hold personal data. Document this, and let developers purge it |
 | Supply chain | No core dependencies, pinned CI actions, least-privilege CI tokens |
 
-Request order, fixed and tested: method, body limit, verify, extract type and key, route, save, respond.
+Request order, fixed and tested: method, concurrency limit, body limit, verify, extract type, route, extract key, save, respond. The key is read after routing so that ignored event types with a different shape get 200, not a 400 that makes the provider resend them.
 
 **Definition of done for every phase:** tests pass with `-race` on Go 1.26 and 1.27; `go vet`, `staticcheck` and `govulncheck` are clean; every new public name has a doc comment; the log-leak test passes; and the change has had a security review.
 

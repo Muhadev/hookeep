@@ -3,18 +3,21 @@ package hookeep
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
-	"net/http"
+	"sync"
 )
 
-// ErrNotImplemented is returned by the parts of the API that are still a draft.
-var ErrNotImplemented = errors.New("hookeep: not implemented yet")
+const (
+	defaultMaxBodyBytes  = 1 << 20
+	defaultMaxConcurrent = 100
+)
 
 // Config holds the settings shared by every source. The zero value is usable.
 type Config struct {
 	// Logger receives operational messages. They never contain secrets,
-	// signatures, payloads or the text of handler errors. The default is
-	// slog.Default().
+	// signatures, payloads, or the text of errors and panics from your code.
+	// The default is the value of slog.Default() when New is called.
 	Logger *slog.Logger
 
 	// MaxBodyBytes is the largest request body accepted. Larger requests get
@@ -22,19 +25,46 @@ type Config struct {
 	MaxBodyBytes int64
 
 	// MaxConcurrent is the most requests handled at once. Requests over the
-	// limit get a 503 response, so the provider resends them.
+	// limit get a 503 response, so the provider resends them. The default is
+	// 100. Set ReadTimeout on your [net/http.Server] too, or slow clients can
+	// hold every place.
 	MaxConcurrent int
 }
 
 // Keeper owns the settings shared by a set of webhook sources. Create one per
 // app with [New].
 type Keeper struct {
-	config Config
+	logger       *slog.Logger
+	maxBodyBytes int64
+	slots        chan struct{} // Holds one value per request being handled.
+
+	mu    sync.Mutex
+	names map[string]bool
 }
 
 // New returns a Keeper, or an error if the configuration is invalid.
 func New(config Config) (*Keeper, error) {
-	return &Keeper{config: config}, nil
+	if config.MaxBodyBytes < 0 {
+		return nil, errors.New("hookeep: MaxBodyBytes is negative")
+	}
+	if config.MaxConcurrent < 0 {
+		return nil, errors.New("hookeep: MaxConcurrent is negative")
+	}
+	if config.Logger == nil {
+		config.Logger = slog.Default()
+	}
+	if config.MaxBodyBytes == 0 {
+		config.MaxBodyBytes = defaultMaxBodyBytes
+	}
+	if config.MaxConcurrent == 0 {
+		config.MaxConcurrent = defaultMaxConcurrent
+	}
+	return &Keeper{
+		logger:       config.Logger,
+		maxBodyBytes: config.MaxBodyBytes,
+		slots:        make(chan struct{}, config.MaxConcurrent),
+		names:        make(map[string]bool),
+	}, nil
 }
 
 // SourceConfig describes how to read webhooks from one provider. Every field
@@ -57,34 +87,61 @@ type SourceConfig struct {
 	Key Extractor
 }
 
-// Source receives webhooks from one provider. It is an [http.Handler].
-type Source struct{}
-
 // Source adds a provider. It returns an error if a field is missing, a secret
 // is empty or the name is already used, so mistakes surface at startup.
 func (k *Keeper) Source(config SourceConfig) (*Source, error) {
-	return nil, ErrNotImplemented
+	if err := checkValue(config.Name); err != nil {
+		return nil, fmt.Errorf("hookeep: source name: %w", err)
+	}
+	for _, field := range []struct {
+		name  string
+		value any
+	}{
+		{"Verifier", config.Verifier},
+		{"Type", config.Type},
+		{"Key", config.Key},
+	} {
+		if err := validate(field.value); err != nil {
+			return nil, fmt.Errorf("hookeep: source %q: %s: %w", config.Name, field.name, err)
+		}
+	}
+
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.names[config.Name] {
+		return nil, fmt.Errorf("hookeep: source %q already exists", config.Name)
+	}
+	k.names[config.Name] = true
+	return &Source{keeper: k, config: config, handlers: make(map[string]HandlerFunc)}, nil
 }
 
-// Handle registers the handler for an event type. Register every handler
-// before serving requests. Like [http.ServeMux.Handle], it panics if the type
-// is empty, the handler is nil or the type already has a handler.
-//
-// Verified events with no handler get a 200 response and are ignored.
-func (s *Source) Handle(eventType string, handler HandlerFunc) {
-	panic(ErrNotImplemented)
+// validate reports whether a verifier or extractor is set up correctly.
+// Custom ones can't be checked beyond being present.
+func validate(v any) error {
+	if v == nil {
+		return failure("missing")
+	}
+	if v, ok := v.(interface{ validate() error }); ok {
+		return v.validate()
+	}
+	return nil
 }
 
-// ServeHTTP receives one webhook.
-func (s *Source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, http.StatusText(http.StatusNotImplemented), http.StatusNotImplemented)
-}
+// failure is an error whose text is fixed when hookeep is compiled. It can't
+// contain request data, so it is safe to log.
+type failure string
+
+func (f failure) Error() string { return string(f) }
 
 // HandlerFunc processes one event. It may run more than once for the same
 // event, so use [Event.Key] to make its work safe to repeat.
 //
 // Returning nil means the event is done. Returning an error means it should be
-// tried again, unless the error is wrapped with [Permanent].
+// tried again, unless the error is wrapped with [Permanent]. hookeep doesn't log
+// the error's text, which may contain payload data, so log what you need.
+//
+// Without storage the handler runs during the request, and ctx is cancelled if
+// the provider disconnects.
 type HandlerFunc func(ctx context.Context, event Event) error
 
 type permanentError struct{ err error }

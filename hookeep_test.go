@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -19,6 +18,7 @@ func TestPrintingHidesSecretsAndPayloads(t *testing.T) {
 	values := map[string]any{
 		"event":            Event{Source: "stripe", Payload: []byte(marker)},
 		"event pointer":    &Event{Source: "stripe", Payload: []byte(marker)},
+		"request":          Request{Header: http.Header{"X": {marker}}, Body: []byte(marker)},
 		"secrets":          secrets,
 		"hmac":             HMAC{Secrets: secrets},
 		"timestamped hmac": TimestampedHMAC{Secrets: secrets},
@@ -51,20 +51,6 @@ func TestPermanent(t *testing.T) {
 	}
 	if IsPermanent(cause) || IsPermanent(nil) || Permanent(nil) != nil {
 		t.Error("ordinary and nil errors must not be permanent")
-	}
-}
-
-// The draft must never accept a webhook.
-func TestDraftFailsClosed(t *testing.T) {
-	for _, v := range []Verifier{HMAC{}, TimestampedHMAC{}, SharedSecret{}} {
-		if err := v.Verify(t.Context(), Request{}); err == nil {
-			t.Errorf("%T accepted a request", v)
-		}
-	}
-	w := httptest.NewRecorder()
-	new(Source).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/", nil))
-	if w.Code != http.StatusNotImplemented {
-		t.Errorf("status = %d, want %d", w.Code, http.StatusNotImplemented)
 	}
 }
 

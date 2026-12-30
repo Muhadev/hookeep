@@ -1,0 +1,153 @@
+package hookeep
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"runtime"
+	"time"
+)
+
+// Source receives webhooks from one provider. It is an [http.Handler]. Create
+// one with [Keeper.Source].
+type Source struct {
+	keeper   *Keeper
+	config   SourceConfig
+	handlers map[string]HandlerFunc
+}
+
+// Handle registers the handler for an event type. Register every handler
+// before serving requests. Like [http.ServeMux.Handle], it panics if the type
+// is empty, the handler is nil or the type already has a handler.
+//
+// Verified events with no handler get a 200 response and are ignored.
+func (s *Source) Handle(eventType string, handler HandlerFunc) {
+	if err := checkValue(eventType); err != nil {
+		panic(fmt.Sprintf("hookeep: event type %q: %v", eventType, err))
+	}
+	if handler == nil {
+		panic(fmt.Sprintf("hookeep: nil handler for event type %q", eventType))
+	}
+	if s.handlers[eventType] != nil {
+		panic(fmt.Sprintf("hookeep: event type %q already has a handler", eventType))
+	}
+	s.handlers[eventType] = handler
+}
+
+// ServeHTTP receives one webhook.
+func (s *Source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch status := s.receive(w, r); status {
+	case http.StatusOK:
+		w.WriteHeader(status)
+	case http.StatusMethodNotAllowed:
+		w.Header().Set("Allow", http.MethodPost)
+		fallthrough
+	default:
+		http.Error(w, http.StatusText(status), status)
+	}
+}
+
+// receive handles a webhook and returns the response status. The order of the
+// steps matters: nothing may use the body before it has been verified.
+func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
+	log := func(level slog.Level, message string, attrs ...slog.Attr) {
+		attrs = append([]slog.Attr{slog.String("source", s.config.Name)}, attrs...)
+		s.keeper.logger.LogAttrs(r.Context(), level, "hookeep: "+message, attrs...)
+	}
+	defer func() {
+		if recover() != nil { // The value may hold payload data, so don't log it.
+			log(slog.LevelError, "recovered from a panic", slog.Any("stack", callers()))
+			status = http.StatusInternalServerError
+		}
+	}()
+
+	if r.Method != http.MethodPost {
+		return http.StatusMethodNotAllowed
+	}
+
+	select {
+	case s.keeper.slots <- struct{}{}:
+		defer func() { <-s.keeper.slots }()
+	default:
+		log(slog.LevelWarn, "rejected a webhook: too many at once")
+		return http.StatusServiceUnavailable
+	}
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.keeper.maxBodyBytes))
+	if err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			log(slog.LevelWarn, "rejected a webhook: body is too large")
+			return http.StatusRequestEntityTooLarge
+		}
+		log(slog.LevelWarn, "rejected a webhook: body could not be read")
+		return http.StatusBadRequest
+	}
+	request := Request{URL: r.URL, Header: r.Header, Body: body}
+
+	if err := s.config.Verifier.Verify(r.Context(), request); err != nil {
+		log(slog.LevelWarn, "rejected a webhook: verification failed", reason(err))
+		return http.StatusUnauthorized
+	}
+
+	eventType, err := extract(s.config.Type, request)
+	if err != nil {
+		log(slog.LevelError, "rejected a webhook: can't read the event type", reason(err))
+		return http.StatusBadRequest
+	}
+	handler := s.handlers[eventType]
+	if handler == nil {
+		log(slog.LevelDebug, "ignored an event with no handler", slog.String("type", eventType))
+		return http.StatusOK
+	}
+	// Read the key only when it is needed. Events nobody handles may have a
+	// different shape, and rejecting them would make the provider resend them.
+	key, err := extract(s.config.Key, request)
+	if err != nil {
+		log(slog.LevelError, "rejected a webhook: can't read the event key",
+			slog.String("type", eventType), reason(err))
+		return http.StatusBadRequest
+	}
+
+	event := Event{
+		Source:     s.config.Name,
+		Type:       eventType,
+		Key:        key,
+		Payload:    body,
+		ReceivedAt: time.Now(),
+	}
+	if err := handler(r.Context(), event); err != nil {
+		if IsPermanent(err) {
+			log(slog.LevelError, "handler failed permanently", slog.Any("event", event))
+			return http.StatusOK
+		}
+		log(slog.LevelError, "handler failed", slog.Any("event", event))
+		return http.StatusInternalServerError
+	}
+	return http.StatusOK
+}
+
+// reason describes why a request was rejected. Errors from custom code may
+// contain request data, so their text is left out.
+func reason(err error) slog.Attr {
+	if f, ok := errors.AsType[failure](err); ok {
+		return slog.String("reason", string(f))
+	}
+	return slog.String("reason", "error from custom code")
+}
+
+// callers lists the functions that led to a panic. Unlike a normal stack
+// trace, it has no argument values. Call it from the deferred function.
+func callers() []string {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
+	var stack []string
+	for {
+		frame, more := frames.Next()
+		stack = append(stack, fmt.Sprintf("%s %s:%d", frame.Function, frame.File, frame.Line))
+		if !more {
+			return stack
+		}
+	}
+}

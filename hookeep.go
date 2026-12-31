@@ -37,6 +37,11 @@ type Config struct {
 	// same size while they are read, because they use more memory. Set
 	// ReadTimeout on your [net/http.Server] to disconnect slow clients.
 	MaxConcurrent int
+
+	// Observe is called after each response, for metrics. It runs during the
+	// request, so it must be quick and safe to call from several goroutines. If
+	// it panics, the panic is recovered. Leave it out if you don't need it.
+	Observe func(ctx context.Context, result Result)
 }
 
 // Keeper owns the settings shared by a set of webhook sources. Create one per
@@ -44,6 +49,7 @@ type Config struct {
 type Keeper struct {
 	logger       *slog.Logger
 	maxBodyBytes int64
+	observe      func(context.Context, Result)
 	slots        chan struct{} // Holds one value per request being handled.
 	largeSlots   chan struct{} // Holds one value per large body in memory.
 
@@ -71,6 +77,7 @@ func New(config Config) (*Keeper, error) {
 	return &Keeper{
 		logger:       config.Logger,
 		maxBodyBytes: config.MaxBodyBytes,
+		observe:      config.Observe,
 		slots:        make(chan struct{}, config.MaxConcurrent),
 		largeSlots:   make(chan struct{}, config.MaxConcurrent),
 		names:        make(map[string]bool),

@@ -186,8 +186,17 @@ The plan was to wait for feedback on v0.1 first. It was brought forward, so it s
 
 ## Phase 7: Developer tools
 
-- A helper that signs test webhooks, so developers can test handlers without a provider.
-- A hook for metrics that never receives secrets or payloads.
+**Build**
+- [x] `hookeeptest.NewRequest` signs test webhooks, so developers can test handlers without a provider.
+- [x] `Config.Observe` reports outcomes for metrics.
+
+**Security**
+- Signing is reachable only from `hookeeptest`, so an app can't use a verifier to sign by accident. Ed25519 test keys are random for each test: a fixed one could end up in production, and anyone could then forge webhooks.
+- `Observe` never gets secrets, payloads or keys. It gets the event type only for verified events with a handler, so strangers can't flood the metrics.
+
+**Done when**
+- [x] Every ready-made provider accepts a request made by `NewRequest`, and rejects the same request without its signature.
+- [x] Every outcome has a test.
 
 Still out of scope: storage, workers and sending webhooks.
 

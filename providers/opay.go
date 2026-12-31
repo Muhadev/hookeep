@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/muhadev/hookeep"
+	"github.com/muhadev/hookeep/internal/testsign"
 )
 
 // OPay receives OPay payment callbacks, which have a "sha512" field in the
@@ -67,20 +68,12 @@ func (v opayVerifier) Verify(_ context.Context, r hookeep.Request) error {
 	if err != nil {
 		return err
 	}
-	refunded := "f"
-	if p.refunded {
-		refunded = "t"
-	}
-	signed := fmt.Sprintf(`{Amount:"%s",Currency:"%s",Reference:"%s",Refunded:%s,Status:"%s",Timestamp:"%s",Token:"%s",TransactionID:"%s"}`,
-		p.amount, p.currency, p.reference, refunded, p.status, p.timestamp, p.token, p.transactionID)
 	matched := false
 	for _, secret := range v.secrets {
 		if strings.TrimSpace(secret) == "" {
 			return errors.New("empty secret")
 		}
-		mac := hmac.New(func() hash.Hash { return sha3.New512() }, []byte(secret))
-		mac.Write([]byte(signed))
-		if hmac.Equal(mac.Sum(nil), signature) {
+		if hmac.Equal(p.sign(secret), signature) {
 			matched = true
 		}
 	}
@@ -90,10 +83,38 @@ func (v opayVerifier) Verify(_ context.Context, r hookeep.Request) error {
 	return nil
 }
 
+// SignTest implements [testsign.Signer]. It adds the signature to the body.
+func (v opayVerifier) SignTest(r *testsign.Request) error {
+	envelope, err := uniqueFields(r.Body)
+	if err != nil {
+		return err
+	}
+	p, err := parseOPayPayload(envelope["payload"])
+	if err != nil {
+		return err
+	}
+	if envelope["sha512"], err = json.Marshal(hex.EncodeToString(p.sign(v.secrets[0]))); err != nil {
+		return err
+	}
+	r.Body, err = json.Marshal(envelope)
+	return err
+}
+
 // opayPayment holds the fields that OPay signs.
 type opayPayment struct {
 	amount, currency, reference, status, timestamp, token, transactionID string
 	refunded                                                             bool
+}
+
+func (p opayPayment) sign(secret string) []byte {
+	refunded := "f"
+	if p.refunded {
+		refunded = "t"
+	}
+	mac := hmac.New(func() hash.Hash { return sha3.New512() }, []byte(secret))
+	fmt.Fprintf(mac, `{Amount:"%s",Currency:"%s",Reference:"%s",Refunded:%s,Status:"%s",Timestamp:"%s",Token:"%s",TransactionID:"%s"}`,
+		p.amount, p.currency, p.reference, refunded, p.status, p.timestamp, p.token, p.transactionID)
+	return mac.Sum(nil)
 }
 
 // parseOPay reads the signature and the signed fields. OPay signs values
@@ -111,22 +132,27 @@ func parseOPay(body []byte) (signature []byte, p opayPayment, err error) {
 	if signature, err = hex.DecodeString(encoded); err != nil {
 		return nil, p, errors.New("signature is not hex")
 	}
-	payload, err := uniqueFields(envelope["payload"])
+	p, err = parseOPayPayload(envelope["payload"])
+	return signature, p, err
+}
+
+func parseOPayPayload(raw json.RawMessage) (p opayPayment, err error) {
+	payload, err := uniqueFields(raw)
 	if err != nil {
-		return nil, p, err
+		return p, err
 	}
 	for name, field := range map[string]*string{
 		"amount": &p.amount, "currency": &p.currency, "reference": &p.reference,
 		"status": &p.status, "timestamp": &p.timestamp, "transactionId": &p.transactionID,
 	} {
 		if *field, err = opayText(payload, name); err != nil {
-			return nil, p, err
+			return p, err
 		}
 	}
 	// The token is often null or missing, and is then signed as empty text.
 	if raw := payload["token"]; len(raw) > 0 && string(raw) != "null" && string(raw) != `""` {
 		if p.token, err = opayText(payload, "token"); err != nil {
-			return nil, p, err
+			return p, err
 		}
 	}
 	switch string(payload["refunded"]) {
@@ -134,9 +160,9 @@ func parseOPay(body []byte) (signature []byte, p opayPayment, err error) {
 		p.refunded = true
 	case "false":
 	default:
-		return nil, p, errors.New("refunded is not true or false")
+		return p, errors.New("refunded is not true or false")
 	}
-	return signature, p, nil
+	return p, nil
 }
 
 // opayText reads a string that isn't empty. It refuses quotes, which OPay's

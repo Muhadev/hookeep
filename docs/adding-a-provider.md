@@ -117,4 +117,4 @@ setup := hookeep.Setup{
 
 ## 5. Test it
 
-Record a few webhooks from the provider's test mode, and check them with `hookeeptest.Check`, as shown in the [README](../README.md#testing-your-setup). Include two events of the same type and, if you can, a resent one.
+Record a few webhooks from the provider's test mode, and check them with `hookeeptest.Check`, as shown in the [README](../README.md#testing). Include two events of the same type and, if you can, a resent one.

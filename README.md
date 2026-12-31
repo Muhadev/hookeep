@@ -82,7 +82,7 @@ Install it with `go get github.com/muhadev/hookeep`.
 
 - [Getting started](docs/getting-started.md): receive your first webhook on your own computer
 - [Adding a provider](docs/adding-a-provider.md): signatures, event types and choosing a key
-- [Going to production](docs/production.md): a checklist, replacing secrets, stopping safely and what to watch
+- [Going to production](docs/production.md): a checklist, metrics, replacing secrets, stopping safely and what to watch
 
 ## Providers
 
@@ -128,9 +128,27 @@ func saveEvent(ctx context.Context, event hookeep.Event) error {
 
 This example is for Postgres and needs a unique constraint on `(source, event_key)`, so a resent event is saved only once. If saving fails, return the error: hookeep responds 500 and the provider resends.
 
-## Testing your setup
+## Testing
 
-A wrong key makes your app drop real events. Before going live, record a few webhooks from the provider's test mode and check your source against them:
+**Your handlers.** `hookeeptest.NewRequest` makes a signed webhook, so you can test your app without a provider. Use a made-up secret:
+
+```go
+func TestInvoicePaid(t *testing.T) {
+	config := providers.Stripe("whsec_test")
+	app, paid := newApp(t, config) // Your app, set up with this source.
+
+	r := hookeeptest.NewRequest(t, config, "/webhooks/stripe",
+		`{"id":"evt_1","type":"invoice.paid","data":{"object":{"id":"in_1"}}}`)
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK || !paid["evt_1"] {
+		t.Errorf("status = %d, paid = %v", w.Code, paid)
+	}
+}
+```
+
+**Your configuration.** A wrong key makes your app drop real events. Before going live, record a few webhooks from the provider's test mode and check your source against them:
 
 ```go
 func TestStripe(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"expvar"
 	"log"
 	"net/http"
 	"os"
@@ -119,6 +120,20 @@ func serve(server *http.Server) error {
 	timeout, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return server.Shutdown(timeout)
+}
+
+// Count webhooks by outcome. Any metrics library works in the same way.
+func ExampleConfig_observe() {
+	webhooks := expvar.NewMap("webhooks")
+	keeper, err := hookeep.New(hookeep.Config{
+		Observe: func(_ context.Context, r hookeep.Result) {
+			webhooks.Add(r.Source+"."+string(r.Outcome), 1)
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = keeper
 }
 
 // Answer a provider that checks your URL with a GET request.

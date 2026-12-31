@@ -6,6 +6,7 @@
 - [ ] `http.Server` has `ReadHeaderTimeout` and `ReadTimeout` set.
 - [ ] Handlers save the event and return quickly. Providers give up on slow responses and send the event again.
 - [ ] Each event is saved once, using its source and key. See [Saving and processing events](../README.md#saving-and-processing-events).
+- [ ] Your handlers pass tests that use `hookeeptest.NewRequest`.
 - [ ] You have checked your source against recorded webhooks with `hookeeptest.Check`.
 - [ ] Payments are confirmed through the provider's API before you give value.
 - [ ] Your server's clock is synchronised, or valid timestamps will be rejected.
@@ -77,5 +78,18 @@ hookeep logs to `slog`. Useful alerts:
 | `handler failed` | Your handler returned an error, and the provider will resend |
 | `handler failed permanently` | Your handler returned a `Permanent` error, and the event will not be resent |
 | `too many at once` | Handlers are too slow, or `MaxConcurrent` is too low |
+
+For metrics, set `Observe`. It is called once for each request, with the source, event type, outcome, status and duration. This example uses Go's `expvar`:
+
+```go
+webhooks := expvar.NewMap("webhooks")
+keeper, err := hookeep.New(hookeep.Config{
+	Observe: func(_ context.Context, r hookeep.Result) {
+		webhooks.Add(r.Source+"."+string(r.Outcome), 1)
+	},
+})
+```
+
+It never receives secrets, payloads or keys. The type is only set for verified events that have a handler, so nobody can fill your metrics with made-up types. The outcomes are listed in [observe.go](../observe.go).
 
 The text of your own errors isn't logged, because it may contain customer data. Log what you need inside your handler.

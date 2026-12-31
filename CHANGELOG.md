@@ -4,6 +4,11 @@ Notable changes to hookeep. Versions follow [Semantic Versioning](https://semver
 
 ## Unreleased
 
+### Added
+
+- `hookeeptest.NewRequest` makes signed webhooks for testing your handlers.
+- `Config.Observe` reports the outcome of each request, for metrics.
+
 ## v0.1.0-alpha.1 - 2026-12-31
 
 The first version to try. Not for production yet: the providers haven't been tried against real webhooks, and nobody but the author has reviewed the security. The API may change.

@@ -20,6 +20,7 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 | Guessing the URL of a provider that signs nothing (M-Pesa) | The URL must end in a secret of at least 32 characters, or the app doesn't start | `TestURLSecret`, `TestMpesaExpress`, `TestConfigErrors` |
 | Panic in a handler | Recovered, and the response is 500 | `TestResponses`, `TestNoLeaksUnderMixedLoad` |
 | Secrets or customer data in logs and responses | Never written, including the text of your errors and panics | `TestResponses`, `TestCustomErrorTextIsNotLogged`, `TestPrintingHidesSecretsAndPayloads` |
+| Metrics filled with made-up event types, or holding customer data | `Observe` gets the type only for verified events with a handler, and never gets secrets, payloads or keys | `TestObserve` |
 | Compromised dependency | None are used. CI actions are pinned to commits and have read-only access | The `lint` job in [ci.yml](../.github/workflows/ci.yml) |
 
 ## What your app must do

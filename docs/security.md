@@ -15,7 +15,7 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 | Real event dropped because of a wrong key | Unclear keys are rejected, large numbers are read exactly, and joined values can't clash | `TestFromJSON`, `FuzzFromJSON`, `FuzzJoin`; `hookeeptest.Check` tests your own setup |
 | Very large body | 413 above the limit, which is 1 MiB by default, 25 MiB for GitHub and 3 MiB for Meta. Each source reads at most 4 bodies over 1 MiB at once | `TestResponses`, `TestBodyLimitIsInclusive`, `TestSourceBodyLimit`, `TestHugeBodiesAreLimited` |
 | Too many requests | 503 above the limit, which is 100 at once for each source by default, so one provider can't block another | `TestConcurrencyLimit`, `TestSourcesDoNotBlockEachOther` |
-| Slow or stalled clients blocking real webhooks | A request counts towards the limit only once its body has been read. Bodies over 32 KiB have separate limits, which slow clients can fill: set `ReadTimeout` | `TestStalledClientsDoNotBlockWebhooks`, `TestStalledLargeBodies` |
+| Slow or stalled clients blocking real webhooks | A request counts towards the limit only once its body has been read. Bodies over 32 KiB have separate limits. Clients that take over 10 seconds to send a body are disconnected, or a warning is logged if middleware prevents it | `TestStalledClientsDoNotBlockWebhooks`, `TestStalledLargeBodies`, `TestSlowClientsAreDisconnected`, `TestReadTimeoutDoesNotAffectHandlers` |
 | Fields changed in a body that is only partly signed (OPay) | Every signed field is checked. Bodies that two JSON parsers could read differently are rejected | `TestOPay`, `FuzzOPay` |
 | Guessing the URL of a provider that signs nothing (M-Pesa) | The URL must end in a secret of at least 32 characters, or the app doesn't start | `TestURLSecret`, `TestMpesaExpress`, `TestConfigErrors` |
 | Secrets passed to handlers in headers | Handlers get only the headers named in `KeepHeaders`, and naming a signature or credential header is an error at startup | `TestKeepHeaders`, `TestConfigErrors` |
@@ -28,7 +28,9 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 
 ## What your app must do
 
-- **Set `ReadTimeout` on `http.Server`.** hookeep limits large bodies, but each open connection can still use up to 32 KiB or so, and each source can hold 100 bodies of up to 1 MiB and 4 larger ones. Lower `MaxConcurrent` or `MaxBodyBytes` if your server has little memory. Limit connections with a reverse proxy if you expect abuse.
+- **Limit connections in your proxy if you expect abuse.** hookeep disconnects slow clients, but an attacker with many connections can keep opening new ones. That uses memory, and can get webhooks over 32 KiB rejected. No library inside your app can prevent it.
+- **Set `ReadHeaderTimeout` and `ReadTimeout` on `http.Server`.** They also protect the rest of your app, and `ReadHeaderTimeout` covers the time before hookeep sees a request.
+- **Allow for the memory that webhooks use.** hookeep limits large bodies, but each open connection can still use up to 32 KiB or so, and each source can hold 100 bodies of up to 1 MiB and 4 larger ones. Lower `MaxConcurrent` or `MaxBodyBytes` if your server has little memory.
 - **Use HTTPS.** Signatures don't hide the contents, and `SharedSecret` sends the secret itself.
 - **Save each event only once**, using its source and key. An attacker who captured a request can send it again: within 5 minutes if the signature has a timestamp, at any time if it doesn't. For GitHub and Shopify it can also change the ID, so make those handlers safe to repeat.
 - **Prefer keys from the signed body.** Headers usually aren't signed, so an attacker can change them. That applies to the type and key from GitHub and Shopify, and to Shopify's shop name.

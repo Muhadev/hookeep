@@ -8,11 +8,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
 	defaultMaxBodyBytes  = 1 << 20
 	defaultMaxConcurrent = 100
+	defaultReadTimeout   = 10 * time.Second
 
 	// smallBodyBytes is how much of a body is read before the request counts
 	// towards any limit. Most webhooks are smaller.
@@ -47,10 +49,18 @@ type Config struct {
 	// A request counts once its body has been read, so slow clients can't block
 	// webhooks. Bodies over 32 KiB also need a place in a second limit of the
 	// same size while they are read, because they use more memory. No more than
-	// 4 bodies over 1 MiB are read at once for each source. Set ReadTimeout on
-	// your [net/http.Server] to disconnect slow clients, which could otherwise
-	// fill the limits on large bodies.
+	// 4 bodies over 1 MiB are read at once for each source.
 	MaxConcurrent int
+
+	// ReadTimeout is how long a client may take to send the body. Slower ones
+	// are disconnected, so they can't fill the limits on large bodies. The
+	// default is 10 seconds. A shorter ReadTimeout on your [net/http.Server] is
+	// used instead.
+	//
+	// Middleware that wraps the [net/http.ResponseWriter] without an Unwrap
+	// method prevents this. A warning is then logged, unless your server has a
+	// ReadTimeout of its own.
+	ReadTimeout time.Duration
 
 	// Observe is called after each response, for metrics. It runs during the
 	// request, so it must be quick and safe to call from several goroutines. If
@@ -64,6 +74,8 @@ type Keeper struct {
 	logger        *slog.Logger
 	maxBodyBytes  int64
 	maxConcurrent int
+	readTimeout   time.Duration
+	warnNoTimeout sync.Once
 	observe       func(context.Context, Result)
 
 	mu    sync.Mutex
@@ -78,6 +90,9 @@ func New(config Config) (*Keeper, error) {
 	if config.MaxConcurrent < 0 {
 		return nil, errors.New("hookeep: MaxConcurrent is negative")
 	}
+	if config.ReadTimeout < 0 {
+		return nil, errors.New("hookeep: ReadTimeout is negative")
+	}
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
@@ -87,10 +102,14 @@ func New(config Config) (*Keeper, error) {
 	if config.MaxConcurrent == 0 {
 		config.MaxConcurrent = defaultMaxConcurrent
 	}
+	if config.ReadTimeout == 0 {
+		config.ReadTimeout = defaultReadTimeout
+	}
 	return &Keeper{
 		logger:        config.Logger,
 		maxBodyBytes:  config.MaxBodyBytes,
 		maxConcurrent: config.MaxConcurrent,
+		readTimeout:   config.ReadTimeout,
 		observe:       config.Observe,
 		names:         make(map[string]bool),
 	}, nil

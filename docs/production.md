@@ -80,7 +80,9 @@ hookeep logs to `slog`. Useful alerts:
 | `handler failed` | Your handler returned an error, and most providers will resend |
 | `handler failed permanently` | Your handler returned a `Permanent` error, and the event will not be resent |
 | `too many at once` | This source's handlers are too slow, or `MaxConcurrent` is too low |
-| `too many large bodies at once` | Someone may be sending large bodies slowly. Check that `ReadTimeout` is set |
+| `too many large bodies at once` | Someone may be sending many large bodies. Limit connections in your proxy |
+| `body was sent too slowly` | A client took longer than `ReadTimeout`, which is 10 seconds by default |
+| `can't disconnect slow clients` | Middleware hides the connection from hookeep. Set `ReadTimeout` on your `http.Server`, or give the middleware's `ResponseWriter` an `Unwrap` method |
 | `body is too large` | The provider sends more than `MaxBodyBytes`, or someone is sending junk |
 | `ignored an event with no handler` | You don't handle this type. Check the spelling in `Handle` if you meant to. It is a warning once for each type, then a debug message |
 

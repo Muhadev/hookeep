@@ -279,6 +279,102 @@ func TestNoLeaksUnderMixedLoad(t *testing.T) {
 	}
 }
 
+// hidden is a ResponseWriter from middleware that forgot the Unwrap method.
+type hidden struct{ http.ResponseWriter }
+
+func TestSlowClientsAreDisconnected(t *testing.T) {
+	const short, long = 100 * time.Millisecond, time.Hour
+	for name, tt := range map[string]struct {
+		ours, servers time.Duration
+		hide          bool
+		disconnected  bool
+		warnings      int
+	}{
+		"ours":                        {short, 0, false, true, 0},
+		"server's is longer":          {short, long, false, true, 0},
+		"server's is shorter":         {long, short, false, true, 0},
+		"hidden, server has none":     {short, 0, true, false, 1},
+		"hidden, server has a longer": {short, long, true, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts := newTestSource(t, Config{ReadTimeout: tt.ours, MaxConcurrent: 1}, func(context.Context, Event) error { return nil })
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.hide {
+					w = hidden{w}
+				}
+				ts.ServeHTTP(w, r)
+			}))
+			server.Config.ReadTimeout = tt.servers
+			server.Start()
+			t.Cleanup(server.Close)
+
+			conn := stall(t, server, 2*smallBodyBytes, smallBodyBytes+1)
+			if tt.disconnected {
+				_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+				response, err := io.ReadAll(conn)
+				if err != nil || !strings.HasPrefix(string(response), "HTTP/1.1 400 ") {
+					t.Errorf("response = %q, %v, want a 400", response, err)
+				}
+				waitFor(t, "the place to be given back", func() bool { return len(ts.largeSlots) == 0 })
+				if code := post(t, server.URL, largeBody(smallBodyBytes)); code != http.StatusOK {
+					t.Errorf("large webhook afterwards: status = %d, want 200", code)
+				}
+			} else {
+				waitFor(t, "the stalled body to take a place", func() bool { return len(ts.largeSlots) == 1 })
+				time.Sleep(3 * short)
+				if len(ts.largeSlots) != 1 {
+					t.Error("the client was disconnected, so this case no longer needs a warning")
+				}
+				for range 2 { // The warning isn't repeated.
+					post(t, server.URL, goodBody)
+				}
+				conn.Close()
+				waitFor(t, "the place to be given back", func() bool { return len(ts.largeSlots) == 0 })
+			}
+			server.Close() // Waits, so the logs can be read.
+			if n := strings.Count(ts.logs.String(), "can't disconnect slow clients"); n != tt.warnings {
+				t.Errorf("%d warnings, want %d", n, tt.warnings)
+			}
+		})
+	}
+}
+
+// The limit is only for the body: a handler may take longer, and must still
+// be told when the provider disconnects.
+func TestReadTimeoutDoesNotAffectHandlers(t *testing.T) {
+	for _, http2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http2=%v", http2), func(t *testing.T) {
+			const timeout = 100 * time.Millisecond
+			var early error
+			started := make(chan struct{})
+			ts := newTestSource(t, Config{ReadTimeout: timeout}, func(ctx context.Context, _ Event) error {
+				time.Sleep(3 * timeout)
+				early = ctx.Err()
+				close(started)
+				<-ctx.Done()
+				return ctx.Err()
+			})
+			server := httptest.NewUnstartedServer(ts)
+			server.EnableHTTP2 = http2
+			server.StartTLS()
+			t.Cleanup(server.Close)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			go func() { <-started; cancel() }()
+			r, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, strings.NewReader(goodBody))
+			r.Header.Set("X-Secret", "s3cret")
+			if response, err := server.Client().Do(r); err == nil {
+				response.Body.Close()
+				t.Error("got a response, want a cancelled request")
+			}
+			waitFor(t, "the handler to stop", func() bool { return len(ts.slots) == 0 })
+			if early != nil {
+				t.Errorf("the handler was cancelled early: %v", early)
+			}
+		})
+	}
+}
+
 func benchmarkSource(b *testing.B) *Source {
 	keeper, err := New(Config{Logger: slog.New(slog.DiscardHandler), MaxBodyBytes: 2 << 20})
 	if err != nil {

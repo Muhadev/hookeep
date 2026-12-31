@@ -180,7 +180,7 @@ func TestConcurrencyLimit(t *testing.T) {
 }
 
 func TestConfigErrors(t *testing.T) {
-	for _, config := range []Config{{MaxBodyBytes: -1}, {MaxConcurrent: -1}} {
+	for _, config := range []Config{{MaxBodyBytes: -1}, {MaxConcurrent: -1}, {ReadTimeout: -1}} {
 		if _, err := New(config); err == nil {
 			t.Errorf("New(%+v) gave no error", config)
 		}

@@ -11,6 +11,7 @@ The first version to try. Not for production yet: the providers haven't been tri
 ### Added
 
 - Receive webhooks through `net/http`, with limits on body size and concurrent requests for each source.
+- `Config.ReadTimeout` disconnects clients that send a body too slowly, after 10 seconds by default.
 - `SourceConfig.MaxBodyBytes`, for providers that send large webhooks. It is set for GitHub and Meta.
 - `SourceConfig.KeepHeaders` and `Event.Header`, for providers that put something useful in a header, such as Shopify's shop.
 - `Validator`, so that your own verifiers can stop the app at startup too.

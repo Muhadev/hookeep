@@ -276,7 +276,8 @@ type failure = reason.Fixed
 // the error's text, which may contain payload data, so log what you need.
 //
 // The handler runs during the request, and ctx is cancelled if the provider
-// disconnects.
+// disconnects. Pass ctx to database and API calls. hookeep can't stop a handler
+// that ignores it, and a stuck one keeps its place in [Config.MaxConcurrent].
 type HandlerFunc func(ctx context.Context, event Event) error
 
 type permanentError struct{ err error }

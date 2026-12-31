@@ -52,6 +52,9 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: govulncheck for the Postgres test
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -test ./...
+        working-directory: internal/postgrestest
 
   fuzz:
     runs-on: ubuntu-latest

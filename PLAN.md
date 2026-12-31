@@ -135,7 +135,7 @@ Tag `v0.1.0-beta.1`.
 
 **Done when**
 - [ ] The open items in Phases 2 and 3 are closed.
-- [ ] `v*` tags are protected in the repo settings.
+- [x] `v*` tags are protected in the repo settings.
 - [ ] Three outside developers have used it.
 - [ ] A fresh project can install it from the public Go proxy and run the quick start.
 
@@ -213,8 +213,7 @@ These were agreed after the brief was written.
 ## Your next steps
 
 1. Show the README to two Go developers and ask them to explain what hookeep does. This closes Phase 0.
-2. Turn on private vulnerability reporting in the repo's security settings. It is currently off.
-3. Send a test-mode webhook from each provider to its example.
+2. Send a test-mode webhook from each provider to its example.
 
 ## Sources
 

@@ -5,6 +5,7 @@
 - [ ] Your endpoint uses HTTPS.
 - [ ] `http.Server` has `ReadHeaderTimeout` and `ReadTimeout` set.
 - [ ] Handlers save the event and return quickly. Providers give up on slow responses and send the event again.
+- [ ] Handlers pass their `ctx` to database and API calls, so that they stop when the provider gives up. hookeep can't stop a stuck handler, and enough of them block the source.
 - [ ] Each event is saved once, using its source and key. See [Saving and processing events](../README.md#saving-and-processing-events).
 - [ ] Your handlers pass tests that use `hookeeptest.NewRequest`.
 - [ ] You have checked your source against recorded webhooks with `hookeeptest.Check`.
@@ -82,7 +83,7 @@ hookeep logs to `slog`. Useful alerts:
 | `can't read the event type` or `key` | The provider changed its format, or GitHub is set to send forms instead of JSON. Most providers will keep resending these |
 | `handler failed` | Your handler returned an error, and most providers will resend |
 | `handler failed permanently` | Your handler returned a `Permanent` error, and the event will not be resent |
-| `too many at once` | This source's handlers are too slow, or `MaxConcurrent` is too low |
+| `too many at once` | This source's handlers are slow or stuck, or `MaxConcurrent` is too low |
 | `too many large bodies at once` | Someone may be sending many large bodies. Limit connections in your proxy |
 | `body was sent too slowly` | A client took longer than `ReadTimeout`, which is 10 seconds by default |
 | `can't disconnect slow clients` | Middleware hides the connection from hookeep. Set `ReadTimeout` on your `http.Server`, or give the middleware's `ResponseWriter` an `Unwrap` method |

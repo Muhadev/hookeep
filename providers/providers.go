@@ -20,7 +20,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/muhadev/hookeep"
 )
@@ -268,10 +267,13 @@ func Slack(signingSecret string, others ...string) hookeep.SourceConfig {
 // Zoom receives Zoom webhooks, and answers its URL check. The secret is the
 // app's secret token.
 //
-// Zoom resends events for about 85 minutes, and doesn't say whether it signs
-// them again, so timestamps up to 90 minutes old are accepted. Zoom documents
-// no event ID, so the key is a hash of the body, which contains the time of the
-// event.
+// Timestamps more than 5 minutes old are rejected, as in Zoom's own code. Zoom
+// resends failed events for over an hour, and doesn't say whether it signs them
+// again. If it doesn't, those are rejected too, so after your app has been down,
+// fetch what you missed from Zoom's API.
+//
+// Zoom documents no event ID, so the key is a hash of the body, which contains
+// the time of the event.
 func Zoom(secretToken string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "zoom",
@@ -281,11 +283,7 @@ func Zoom(secretToken string) hookeep.SourceConfig {
 			Algorithm: hookeep.SHA256,
 			Encoding:  hookeep.Hex,
 			Secrets:   hookeep.NewSecrets(secretToken),
-			Timestamp: hookeep.Timestamp{
-				Header:    "x-zm-request-timestamp",
-				Format:    "v0:{timestamp}:",
-				Tolerance: 90 * time.Minute,
-			},
+			Timestamp: hookeep.Timestamp{Header: "x-zm-request-timestamp", Format: "v0:{timestamp}:"},
 		},
 		Type: hookeep.FromJSON("event"),
 		Key:  hookeep.BodyHash(),

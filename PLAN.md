@@ -155,7 +155,7 @@ Added after comparing hookeep with similar libraries. Its gaps were ready-made p
 - GET setup requests can't be signed, so they must carry the developer's token.
 
 **Open questions**
-- Zoom doesn't say whether resent events get a new timestamp, so its limit is 90 minutes instead of 5.
+- Zoom doesn't say whether resent events get a new timestamp. If they don't, those sent more than 5 minutes later are rejected. The limit stays at 5 because [Zoom's own code](https://github.com/zoom/rtms) uses it.
 - Zoom, Meta and Discord document no event ID, so their key is a hash of the body. This is right only if they resend the same bytes.
 
 **Done when**

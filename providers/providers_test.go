@@ -236,8 +236,8 @@ func TestOldRequests(t *testing.T) {
 	}{
 		{"Slack, 5 minutes", Slack("secret"), slackEvent(), 5 * time.Minute, 200},
 		{"Slack, 6 minutes", Slack("secret"), slackEvent(), 6 * time.Minute, 401},
-		{"Zoom's last retry", Zoom("secret"), zoomEvent(), 85 * time.Minute, 200},
-		{"Zoom, 2 hours", Zoom("secret"), zoomEvent(), 2 * time.Hour, 401},
+		{"Zoom, 5 minutes", Zoom("secret"), zoomEvent(), 5 * time.Minute, 200},
+		{"Zoom, 6 minutes", Zoom("secret"), zoomEvent(), 6 * time.Minute, 401},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if status, _, _ := send(t, tt.config, tt.after, tt.request, &want{}); status != tt.status {

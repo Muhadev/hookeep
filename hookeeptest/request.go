@@ -15,20 +15,14 @@ import (
 	"github.com/muhadev/hookeep/internal/testsign"
 )
 
-// NewRequest returns a POST request that the source accepts as genuine, so you
-// can test your handlers without a provider. The target is a path such as
-// "/webhooks/stripe". Use made-up secrets, never real ones.
+// NewRequest returns a POST request that the source accepts as genuine, signed now
+// with the first secret in the configuration. Use made-up secrets, never real ones.
 //
-// The request is signed at the current time with the first secret in the
-// configuration. For [hookeep.URLSecret], the secret is added to the end of the
-// target. For OPay, the signature is added to the body.
+// If the type or key comes from a header, as for GitHub and Shopify, set it
+// yourself. Custom verifiers aren't supported.
 //
-// If the source reads the type or key from a header, as it does for GitHub and
-// Shopify, set those headers yourself.
-//
-// This shows that your handlers work. It doesn't show that the configuration
-// matches what the provider really sends: for that, use [Check] with recorded
-// webhooks. Custom verifiers aren't supported.
+// This tests your handlers. To test the configuration, use [Check] with recorded
+// webhooks.
 func NewRequest(t testing.TB, config hookeep.SourceConfig, target, body string) *http.Request {
 	t.Helper()
 	r, err := newRequest(config, target, body)
@@ -47,7 +41,7 @@ func newRequest(config hookeep.SourceConfig, target, body string) (*http.Request
 	if err := testsign.Core(config.Verifier, signed); err != nil {
 		return nil, err
 	}
-	// Create it again, so that every part agrees with the signed URL and body.
+	// Signing may have changed the URL and body.
 	r = httptest.NewRequest(http.MethodPost, signed.URL.RequestURI(), bytes.NewReader(signed.Body))
 	r.Header = signed.Header
 	return r, nil
@@ -61,9 +55,8 @@ func privateKey(publicKey string) ed25519.PrivateKey {
 	return private
 }
 
-// Ed25519Key returns a new public key, in hex, for providers such as Discord
-// that sign with a private key. [NewRequest] can sign for it until the test
-// ends.
+// Ed25519Key returns a new public key, in hex, for providers such as Discord.
+// [NewRequest] can sign for it until the test ends.
 func Ed25519Key(t testing.TB) string {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)

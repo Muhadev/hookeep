@@ -15,6 +15,7 @@ It doesn't send webhooks or route them between services.
 ## Example
 
 ```go
+// Command quickstart receives Stripe webhooks.
 package main
 
 import (
@@ -68,8 +69,7 @@ func invoicePaid(ctx context.Context, event hookeep.Event) error {
 	return markInvoicePaid(ctx, body.Data.Object.ID)
 }
 
-// markInvoicePaid stands in for your own code. Setting a status is safe to
-// repeat. Adding to a balance is not.
+// markInvoicePaid stands in for your own code.
 func markInvoicePaid(ctx context.Context, invoiceID string) error {
 	log.Printf("invoice %s is paid", invoiceID)
 	return nil

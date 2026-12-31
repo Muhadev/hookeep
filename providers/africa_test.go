@@ -21,8 +21,7 @@ func opayBody(payload, signature string) []byte {
 	return []byte(`{"payload":{` + payload + `},"sha512":"` + signature + `","type":"transaction-status"}`)
 }
 
-// The signatures come from the openssl command, over the text that OPay's
-// documentation describes.
+// Signatures come from the openssl command, over the text in OPay's docs.
 func TestOPay(t *testing.T) {
 	hookeeptest.Check(t, OPay("new", "secret"),
 		hookeeptest.Sample{Name: "paid", Body: opayBody(opayPayload, opaySig)},
@@ -70,8 +69,7 @@ func TestOPay(t *testing.T) {
 			t.Errorf("accepted a callback with: %s", name)
 		}
 	}
-	// The core checks this at startup too, but a verifier must be safe alone.
-	// This signature was made with an empty secret, as an attacker would.
+	// Signed with an empty secret, as an attacker would.
 	const emptySig = "48d8aecc0939e7354a2131f24643e02660f77174c998505244dce7cf6acf5436dc489a93749d1de7b8d4f91663779e102b5a33189ac7a9267e0dd56b8b1f2faa"
 	if OPay("").Verifier.Verify(t.Context(), hookeep.Request{Body: opayBody(opayPayload, emptySig)}) == nil {
 		t.Error("accepted a callback without a secret")
@@ -158,7 +156,6 @@ func TestFlutterwaveV3Events(t *testing.T) {
 func FuzzOPay(f *testing.F) {
 	f.Add(opayBody(opayPayload, opaySig))
 	f.Fuzz(func(t *testing.T, body []byte) {
-		// Must not panic, and must never accept another amount.
 		if OPay("secret").Verifier.Verify(t.Context(), hookeep.Request{Body: body}) == nil {
 			if _, p, err := parseOPay(body); err != nil || p.amount != "30000" || p.status != "SUCCESS" {
 				t.Errorf("accepted %s", body)

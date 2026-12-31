@@ -1,6 +1,7 @@
 package hookeep
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -18,29 +19,27 @@ import (
 	"time"
 )
 
-// Request is the part of an HTTP request that verifiers and extractors see.
-// They must not modify it.
+// Request is what verifiers and extractors see. They must not modify it.
 type Request struct {
-	// URL is the URL as this app received it. Behind a proxy it can differ
-	// from the one the provider called.
+	// URL can differ from the one the provider called if there is a proxy.
 	URL *url.URL
 
 	Header http.Header
 
-	// Body is the raw request body. Signatures cover these exact bytes.
+	// Body is the raw request body, which signatures cover byte for byte.
 	Body []byte
 }
 
 // String describes the request without its contents.
 func (r Request) String() string { return fmt.Sprintf("Request{Body:[%d bytes]}", len(r.Body)) }
 
-// GoString keeps the contents out of %#v output.
+// GoString implements [fmt.GoStringer].
 func (r Request) GoString() string { return r.String() }
 
-// LogValue keeps the contents out of structured logs.
+// LogValue implements [slog.LogValuer].
 func (r Request) LogValue() slog.Value { return slog.StringValue(r.String()) }
 
-// header returns the value of a header that must appear exactly once.
+// header returns a header that must appear exactly once.
 func (r Request) header(name string) (string, error) {
 	values := r.Header.Values(name)
 	switch {
@@ -52,13 +51,11 @@ func (r Request) header(name string) (string, error) {
 	return values[0], nil
 }
 
-// Verifier checks that a request came from the provider. A nil error accepts
-// the request. Any error rejects it with a 401 response. The text of a custom
-// verifier's error is neither sent nor logged.
+// Verifier checks that a request came from the provider. Any error rejects the
+// request with a 401, and the error's text isn't logged.
 //
-// Write one for providers that the built-in verifiers don't cover. Compare
-// signatures with [crypto/hmac.Equal], never with ==. Implement [Validator] too,
-// so that a missing secret stops the app at startup.
+// In your own verifier, compare signatures with [crypto/hmac.Equal], and implement
+// [Validator] so that a missing secret stops the app at startup.
 type Verifier interface {
 	Verify(ctx context.Context, r Request) error
 }
@@ -77,13 +74,10 @@ func (f VerifierFunc) Validate() error {
 	return nil
 }
 
-// Secrets holds one or more secrets for a source. A request is accepted if it
-// matches any of them, so a secret can be replaced without downtime. Printing
-// or logging Secrets never shows the values.
+// Secrets holds one or more secrets, any of which is accepted, so one can be
+// replaced without downtime. Printing or logging it never shows the values.
 type Secrets struct {
-	// A function, because fmt and other printers show the contents of every
-	// other type when it is inside an unexported field, where they can't call
-	// String.
+	// A func, because fmt can print anything else that is in an unexported field.
 	get func() []string
 }
 
@@ -98,24 +92,22 @@ func secretsOf(values []string) Secrets {
 	return Secrets{get: func() []string { return values }}
 }
 
-// NewSecrets returns the given secrets. Every value must be non-empty:
-// [Keeper.Source] rejects an empty one, which usually means that an
-// environment variable is not set.
+// NewSecrets returns the given secrets. [Keeper.Source] rejects empty ones.
 func NewSecrets(current string, others ...string) Secrets {
 	return secretsOf(append([]string{current}, others...))
 }
 
-// String returns a placeholder instead of the secrets.
+// String returns a placeholder.
 func (s Secrets) String() string { return "[redacted]" }
 
-// GoString keeps the secrets out of %#v output.
+// GoString implements [fmt.GoStringer].
 func (s Secrets) GoString() string { return s.String() }
 
-// LogValue keeps the secrets out of structured logs.
+// LogValue implements [slog.LogValuer].
 func (s Secrets) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
-// Validate returns an error if there are no secrets, or if one is empty or has
-// spaces or newlines around it.
+// Validate returns an error if there are no secrets, or if one is empty or
+// surrounded by whitespace.
 func (s Secrets) Validate() error {
 	if len(s.values()) == 0 {
 		return failure("no secrets")
@@ -125,7 +117,7 @@ func (s Secrets) Validate() error {
 		case "":
 			return failure("a secret is empty")
 		case value:
-		default: // Often a newline from a file. Every webhook would be rejected.
+		default:
 			return failure("a secret starts or ends with a space or newline")
 		}
 	}
@@ -165,13 +157,12 @@ func (e Encoding) decode(s string) ([]byte, error) {
 	case Hex:
 		return hex.DecodeString(s)
 	case Base64:
-		// Strict, so that a signature has only one accepted spelling.
+		// Strict, so that each signature has only one accepted spelling.
 		return base64.StdEncoding.Strict().DecodeString(s)
 	}
 	return nil, failure("unknown encoding")
 }
 
-// Limits on what a timestamped signature header may contain.
 const (
 	maxSignatureHeader = 4096
 	maxSignatures      = 10
@@ -188,8 +179,8 @@ func validateHMAC(header string, algorithm Algorithm, secrets Secrets) error {
 	return secrets.Validate()
 }
 
-// matchHMAC reports whether any of the signatures is the HMAC of the parts
-// under any of the secrets.
+// matchHMAC reports whether any signature is the HMAC of the parts under any
+// secret.
 func matchHMAC(algorithm Algorithm, secrets Secrets, signatures [][]byte, parts ...[]byte) bool {
 	matched := false
 	for _, secret := range secrets.values() {
@@ -207,11 +198,8 @@ func matchHMAC(algorithm Algorithm, secrets Secrets, signatures [][]byte, parts 
 	return matched
 }
 
-// HMAC verifies a header that holds an HMAC of the request body, or of a
-// timestamp and the body.
-//
-// Without a timestamp, a captured request stays valid forever. Only your own
-// check for duplicate keys protects against it being sent again.
+// HMAC verifies a header that holds an HMAC of the body, or of a timestamp and the
+// body. Without a timestamp, a captured request stays valid forever.
 type HMAC struct {
 	Header    string
 	Prefix    string // Text before the signature, such as "sha256=". Optional.
@@ -219,9 +207,7 @@ type HMAC struct {
 	Encoding  Encoding
 	Secrets   Secrets
 
-	// Timestamp is for signatures that also cover a timestamp from another
-	// header. If the timestamp is in the same header as the signature, use
-	// [TimestampedHMAC].
+	// Timestamp is for signatures that cover a timestamp from another header.
 	Timestamp Timestamp
 }
 
@@ -263,19 +249,16 @@ func (v HMAC) Validate() error {
 	return validateHMAC(v.Header, v.Algorithm, v.Secrets)
 }
 
-// Timestamp describes a signed timestamp that has its own header. The zero
-// value means that there isn't one.
+// Timestamp describes a signed timestamp in its own header. The zero value means
+// that there isn't one.
 type Timestamp struct {
-	// Header holds the time of signing, in seconds since 1970.
+	// Header holds the time of signing, in Unix seconds.
 	Header string
 
-	// Format is the text that is signed before the body, with "{timestamp}"
-	// in place of the timestamp. Slack, for example, uses "v0:{timestamp}:".
+	// Format is the text signed before the body, such as "v0:{timestamp}:".
 	Format string
 
-	// Tolerance is how far the timestamp may be from the current time, in
-	// either direction. The default is 5 minutes. Use more if the provider
-	// resends events without signing them again.
+	// Tolerance is how old or early a request may be. The default is 5 minutes.
 	Tolerance time.Duration
 }
 
@@ -310,33 +293,26 @@ func (t Timestamp) signedText(r Request) (string, error) {
 	return strings.Replace(t.Format, timestampPlaceholder, value, 1), nil
 }
 
-// checkTimestamp reports whether a time in Unix seconds is recent. A zero
-// tolerance means the default.
 func checkTimestamp(value string, tolerance time.Duration) error {
-	seconds, err := strconv.ParseUint(value, 10, 40) // Digits only, and safe for time.Unix.
+	seconds, err := strconv.ParseUint(value, 10, 40) // 40 bits are safe for time.Unix.
 	if err != nil {
 		return failure("timestamp is not valid")
 	}
-	if tolerance == 0 {
-		tolerance = defaultTolerance
-	}
-	if time.Since(time.Unix(int64(seconds), 0)).Abs() > tolerance {
+	if time.Since(time.Unix(int64(seconds), 0)).Abs() > cmp.Or(tolerance, defaultTolerance) {
 		return failure("timestamp is too far from the current time")
 	}
 	return nil
 }
 
-// TimestampedHMAC verifies a header such as "t=1700000000,v1=5257a8...", where
-// the signature is a hex HMAC of the timestamp, a full stop and the body.
-// There may be several v1 entries, and one match is enough. Entries other than t
-// and v1 are ignored.
+// TimestampedHMAC verifies a header such as "t=1700000000,v1=5257a8...", where v1
+// is a hex HMAC of the timestamp, a full stop and the body. One matching v1 entry
+// is enough.
 type TimestampedHMAC struct {
 	Header    string
 	Algorithm Algorithm
 	Secrets   Secrets
 
-	// Tolerance is how far the timestamp may be from the current time, in
-	// either direction. The default is 5 minutes.
+	// Tolerance is how old or early a request may be. The default is 5 minutes.
 	Tolerance time.Duration
 }
 
@@ -370,7 +346,6 @@ func (v TimestampedHMAC) Validate() error {
 	return validateHMAC(v.Header, v.Algorithm, v.Secrets)
 }
 
-// parseTimestamped reads the t and v1 entries of a signature header.
 func parseTimestamped(header string) (timestamp string, signatures [][]byte, err error) {
 	if len(header) > maxSignatureHeader {
 		return "", nil, failure("signature header is too long")
@@ -402,20 +377,16 @@ func parseTimestamped(header string) (timestamp string, signatures [][]byte, err
 	return timestamp, signatures, nil
 }
 
-// StandardWebhooks verifies the scheme described at
-// https://www.standardwebhooks.com, which many providers use. It supports
-// symmetric "v1" signatures.
+// StandardWebhooks verifies the symmetric "v1" signatures described at
+// https://www.standardwebhooks.com.
 type StandardWebhooks struct {
-	// Secrets are the base64 secrets from the provider, with or without the
-	// "whsec_" at the start.
+	// Secrets are in base64, with or without "whsec_" at the start.
 	Secrets Secrets
 
-	// HeaderPrefix is the start of the header names. The default is
-	// "webhook-". Providers that send webhooks through Svix use "svix-".
+	// HeaderPrefix defaults to "webhook-". Svix uses "svix-".
 	HeaderPrefix string
 
-	// Tolerance is how far the timestamp may be from the current time, in
-	// either direction. The default is 5 minutes.
+	// Tolerance is how old or early a request may be. The default is 5 minutes.
 	Tolerance time.Duration
 }
 
@@ -449,7 +420,7 @@ func (v StandardWebhooks) Verify(ctx context.Context, r Request) error {
 	for entry := range strings.FieldsSeq(header) {
 		encoded, ok := strings.CutPrefix(entry, "v1,")
 		if !ok {
-			continue // Another version, such as an asymmetric signature.
+			continue
 		}
 		signature, err := Base64.decode(encoded)
 		if err != nil {
@@ -479,13 +450,9 @@ func (v StandardWebhooks) Validate() error {
 }
 
 func (v StandardWebhooks) headerPrefix() string {
-	if v.HeaderPrefix == "" {
-		return "webhook-"
-	}
-	return v.HeaderPrefix
+	return cmp.Or(v.HeaderPrefix, "webhook-")
 }
 
-// keys decodes the secrets.
 func (v StandardWebhooks) keys() (Secrets, error) {
 	if err := v.Secrets.Validate(); err != nil {
 		return Secrets{}, err
@@ -504,16 +471,13 @@ func (v StandardWebhooks) keys() (Secrets, error) {
 	return secretsOf(keys), nil
 }
 
-// Ed25519 verifies a header that holds a hex Ed25519 signature, which is made
-// with a private key that only the provider has.
+// Ed25519 verifies a header that holds a hex Ed25519 signature.
 type Ed25519 struct {
 	Header string
 
-	// PublicKeys are the provider's public keys, in hex. A request is accepted
-	// if it matches any of them.
+	// PublicKeys are in hex. A request may match any of them.
 	PublicKeys []string
 
-	// Timestamp is for signatures that also cover a timestamp.
 	Timestamp Timestamp
 }
 
@@ -560,12 +524,9 @@ func (v Ed25519) Validate() error {
 	return v.Timestamp.validate()
 }
 
-// SharedSecret verifies a header that holds the secret itself.
-//
-// This is weaker than a signature. It shows that the sender knows the secret,
-// but not that the body is unchanged, and anyone who sees one request can
-// forge others. Use a signature if the provider offers one, and confirm
-// important facts through the provider's API.
+// SharedSecret verifies a header that holds the secret itself. It is weaker than a
+// signature: it doesn't show that the body is unchanged, and anyone who sees one
+// request can forge others.
 type SharedSecret struct {
 	Header  string
 	Secrets Secrets
@@ -584,8 +545,7 @@ func (v SharedSecret) Verify(ctx context.Context, r Request) error {
 }
 
 func matchSecret(secrets Secrets, value string) error {
-	// Hashing first makes the lengths equal, so timing doesn't reveal the
-	// secret's length.
+	// Hash first, so that timing doesn't reveal the secret's length.
 	got := sha256.Sum256([]byte(value))
 	matched := false
 	for _, secret := range secrets.values() {
@@ -608,18 +568,15 @@ func (v SharedSecret) Validate() error {
 	return v.Secrets.Validate()
 }
 
-// URLSecret verifies that the last part of the URL's path is a secret, as in
-// https://example.com/webhooks/acme/SECRET. It is for providers that don't
-// authenticate their webhooks at all but let you choose the URL. Mount the
-// source with a pattern that ends in a slash, such as "/webhooks/acme/".
+// URLSecret verifies that the URL's path ends in a secret, as in
+// https://example.com/webhooks/acme/SECRET, for providers that sign nothing. Mount
+// the source at a pattern that ends in a slash.
 //
-// THIS IS THE WEAKEST CHECK. Like [SharedSecret], it doesn't show that the body
-// is unchanged. URLs are also often written to the logs of proxies and web
-// servers, so keep this one out of yours. Treat the webhook only as a hint that
-// something happened, and confirm it through the provider's API.
+// This is the weakest check. It doesn't show that the body is unchanged, and URLs
+// often end up in logs, so confirm events through the provider's API.
 type URLSecret struct {
-	// Secrets must each have at least 32 characters: letters, digits, "-" and
-	// "_". Generate one with: openssl rand -hex 32
+	// Secrets need at least 32 letters, digits, "-" or "_". Generate one with:
+	// openssl rand -hex 32
 	Secrets Secrets
 }
 
@@ -654,8 +611,7 @@ func (v URLSecret) Validate() error {
 	return nil
 }
 
-// secretHeaders names the headers that hold a signature or secret, which
-// SourceConfig.KeepHeaders must not pass on.
+// secretHeaders names the headers that KeepHeaders must refuse.
 
 func (v HMAC) secretHeaders() []string             { return []string{v.Header} }
 func (v TimestampedHMAC) secretHeaders() []string  { return []string{v.Header} }

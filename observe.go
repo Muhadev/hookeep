@@ -5,15 +5,12 @@ import (
 	"time"
 )
 
-// Result describes how a request was dealt with, for metrics. It never holds
-// secrets, signatures, payloads, keys, or the text of errors.
+// Result describes how a request was dealt with. It never holds secrets, payloads
+// or keys.
 type Result struct {
-	// Source is the name of the source.
 	Source string
 
-	// Type is the event type. It is empty unless the request was verified and
-	// the type has a handler, so nobody can fill your metrics with made-up
-	// types.
+	// Type is set only for verified events that have a handler.
 	Type string
 
 	Outcome Outcome
@@ -21,13 +18,11 @@ type Result struct {
 	// Status is the HTTP status of the response.
 	Status int
 
-	// Duration is the time from the start of the request to the response,
-	// which includes reading the body and running the handler.
+	// Duration includes reading the body and running the handler.
 	Duration time.Duration
 }
 
-// Outcome says what happened to a request. The values are short, fixed texts
-// that suit a metric label. New ones may be added.
+// Outcome says what happened to a request. It suits a metric label.
 type Outcome string
 
 // The outcomes.
@@ -45,7 +40,6 @@ const (
 	MethodNotAllowed Outcome = "method_not_allowed" // Not a POST request.
 )
 
-// status is the response for each outcome.
 func (o Outcome) status() int {
 	switch o {
 	case Handled, Ignored, SetupAnswered, HandlerGaveUp:
@@ -61,5 +55,5 @@ func (o Outcome) status() int {
 	case MethodNotAllowed:
 		return http.StatusMethodNotAllowed
 	}
-	return http.StatusInternalServerError // HandlerFailed and Panicked.
+	return http.StatusInternalServerError
 }

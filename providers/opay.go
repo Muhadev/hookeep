@@ -16,22 +16,16 @@ import (
 	"github.com/muhadev/hookeep/internal/testsign"
 )
 
-// OPay receives OPay payment callbacks, which have a "sha512" field in the
-// body. The secret is the merchant's secret key, which OPay's docs also call
-// the private key. The event type is usually "transaction-status", for failed
-// payments as well as successful ones.
+// OPay receives OPay payment callbacks, which have a "sha512" field in the body.
+// The secret is the merchant's secret key, also called the private key.
 //
 // OPay signs only the amount, currency, reference, refunded, status, timestamp,
-// token and transactionId fields. ANYTHING ELSE in the body, such as the event
-// type, could have been changed. Nor is it documented what the timestamp means,
-// so a captured callback stays valid. Before giving value, look the payment up
-// through OPay's API and check its status, amount and currency.
+// token and transactionId. Anything else, even the event type, could have been
+// changed, and a captured callback stays valid. Look the payment up through OPay's
+// API before giving value.
 //
-// The key combines the transaction ID, status and refunded flag, so a second
-// refund of one payment looks like a copy of the first.
-//
-// OPay also documents a newer kind of callback, with the signature in a header.
-// It isn't supported yet, and is rejected.
+// The key is the transaction ID, status and refunded flag, so a second refund of
+// one payment looks like a copy. Callbacks signed in a header aren't supported.
 func OPay(secretKey string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "opay",
@@ -56,10 +50,9 @@ func OPay(secretKey string, others ...string) hookeep.SourceConfig {
 
 type opayVerifier struct {
 	check   hookeep.Secrets
-	secrets func() []string // A function, so that printing it shows nothing.
+	secrets func() []string // A func, so that it can't be printed.
 }
 
-// Validate implements [hookeep.Validator].
 func (v opayVerifier) Validate() error { return v.check.Validate() }
 
 func (v opayVerifier) Verify(_ context.Context, r hookeep.Request) error {
@@ -82,7 +75,7 @@ func (v opayVerifier) Verify(_ context.Context, r hookeep.Request) error {
 	return nil
 }
 
-// SignTest implements [testsign.Signer]. It adds the signature to the body.
+// SignTest implements [testsign.Signer].
 func (v opayVerifier) SignTest(r *testsign.Request) error {
 	envelope, err := uniqueFields(r.Body)
 	if err != nil {
@@ -116,9 +109,8 @@ func (p opayPayment) sign(secret string) []byte {
 	return mac.Sum(nil)
 }
 
-// parseOPay reads the signature and the signed fields. OPay signs values
-// instead of the raw body, so this refuses any body that the app's own parser
-// could read differently.
+// parseOPay reads the signature and the signed fields. The raw body isn't signed,
+// so it refuses any body that another JSON parser could read differently.
 func parseOPay(body []byte) (signature []byte, p opayPayment, err error) {
 	envelope, err := uniqueFields(body)
 	if err != nil {
@@ -148,7 +140,7 @@ func parseOPayPayload(raw json.RawMessage) (p opayPayment, err error) {
 			return p, err
 		}
 	}
-	// The token is often null or missing, and is then signed as empty text.
+	// A null or missing token is signed as empty text.
 	if raw := payload["token"]; len(raw) > 0 && string(raw) != "null" && string(raw) != `""` {
 		if p.token, err = opayText(payload, "token"); err != nil {
 			return p, err
@@ -164,8 +156,8 @@ func parseOPayPayload(raw json.RawMessage) (p opayPayment, err error) {
 	return p, nil
 }
 
-// opayText reads a string that isn't empty. It refuses quotes, which OPay's
-// signed text doesn't escape: they would let one value pass for two.
+// opayText reads a string that isn't empty. It refuses quotes, because OPay doesn't
+// escape them when signing.
 func opayText(object map[string]json.RawMessage, name string) (string, error) {
 	var value *string
 	if err := json.Unmarshal(object[name], &value); err != nil || value == nil || *value == "" {
@@ -177,9 +169,9 @@ func opayText(object map[string]json.RawMessage, name string) (string, error) {
 	return *value, nil
 }
 
-// uniqueFields reads a JSON object, and refuses names that differ only in
-// letter case. Go's decoder treats those as one field and keeps the last, so
-// {"amount":"1","Amount":"999"} could be verified as 1 and then read as 999.
+// uniqueFields reads a JSON object and refuses names that differ only in case. Go's
+// decoder keeps the last of them, so {"amount":"1","Amount":"999"} could be
+// verified as 1 and read as 999.
 func uniqueFields(data []byte) (map[string]json.RawMessage, error) {
 	errShape := errors.New("body is not JSON of the expected shape")
 	d := json.NewDecoder(bytes.NewReader(data))
@@ -197,8 +189,7 @@ func uniqueFields(data []byte) (map[string]json.RawMessage, error) {
 		if !ok {
 			return nil, errShape
 		}
-		// Upper and then lower case also catches letters such as the long s,
-		// which Go's decoder treats as an s.
+		// This also folds letters such as the long s, as Go's decoder does.
 		folded := strings.ToLower(strings.ToUpper(name))
 		if seen[folded] {
 			return nil, errors.New("a field appears more than once")

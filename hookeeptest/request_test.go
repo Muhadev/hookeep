@@ -31,7 +31,6 @@ func TestInvoicePaid(t *testing.T) {
 	}
 }
 
-// newApp stands in for a developer's app.
 func newApp(t *testing.T, config hookeep.SourceConfig) (http.Handler, map[string]bool) {
 	keeper, err := hookeep.New(hookeep.Config{Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {

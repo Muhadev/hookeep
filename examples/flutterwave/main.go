@@ -44,12 +44,8 @@ func main() {
 	log.Fatal(server.ListenAndServe())
 }
 
-// chargeCompleted may run more than once for the same event. In a real app,
-// save the event here and process it in a worker.
-//
-// The charge may have failed, and neither version signs a timestamp. Before
-// giving value, look the charge up through Flutterwave's API and check its
-// status, amount, currency and reference.
+// chargeCompleted may run more than once for the same event. The charge may have
+// failed: check it through Flutterwave's API before giving value.
 func chargeCompleted(ctx context.Context, event hookeep.Event) error {
 	var body struct {
 		Data struct {

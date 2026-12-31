@@ -85,7 +85,6 @@ func TestJoin(t *testing.T) {
 	}
 }
 
-// Two events with different values must never share a key.
 func FuzzJoin(f *testing.F) {
 	f.Add("a:b", "c", "a", "b:c")
 	f.Add(`a\`, ":b", `a\:`, "b")
@@ -105,7 +104,6 @@ func FuzzJoin(f *testing.F) {
 	})
 }
 
-// FromJSON must agree with a plain decode of the same document.
 func FuzzFromJSON(f *testing.F) {
 	f.Add([]byte(`{"id":"evt_1"}`))
 	f.Add([]byte(`{"id":-12,"id":"x"}`))

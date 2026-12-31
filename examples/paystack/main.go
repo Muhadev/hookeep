@@ -24,9 +24,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// The weaker signature must be asked for. Falling back to it when a secret
-	// is missing would turn a mistake in the settings into a security problem,
-	// and accepting both would let an attacker choose the weaker one.
+	// The weaker signature must be asked for. Never fall back to it.
 	config := providers.Paystack(os.Getenv("PAYSTACK_SIGNING_SECRET"))
 	if *deprecated {
 		config = providers.PaystackDeprecated(os.Getenv("PAYSTACK_SECRET_KEY"))

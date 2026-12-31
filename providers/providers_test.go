@@ -16,8 +16,7 @@ import (
 	"github.com/muhadev/hookeep/hookeeptest"
 )
 
-// The bodies follow each provider's documentation, and the signatures come from
-// the openssl command. They are not recorded from the providers.
+// Bodies follow each provider's docs. Signatures come from the openssl command.
 
 const (
 	signedAt      = 1700000000
@@ -110,8 +109,7 @@ func TestProviders(t *testing.T) {
 			if code != http.StatusOK || got != tt.want {
 				t.Errorf("status = %d, got %+v, want %+v", code, got, tt.want)
 			}
-			// A changed body must be rejected by everything but FlutterwaveV3,
-			// which has no signature.
+			// FlutterwaveV3 has no signature.
 			got = want{}
 			code, _, _ = send(t, tt.config, 0, request(http.MethodPost, "/", tt.header, tt.body+" "), &got)
 			if rejected := code == http.StatusUnauthorized && got == (want{}); rejected == (tt.name == "FlutterwaveV3") {
@@ -127,8 +125,6 @@ func request(method, target string, h http.Header, body string) *http.Request {
 	return r
 }
 
-// send runs a request through a source, some time after it was signed. If a
-// handler runs, it fills in got.
 func send(t *testing.T, config hookeep.SourceConfig, after time.Duration, r *http.Request, got *want) (int, http.Header, string) {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -308,7 +304,6 @@ func TestMetaSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
-// GitHub can send webhooks as web forms, which handlers wouldn't understand.
 func TestGitHubForm(t *testing.T) {
 	var logs strings.Builder
 	config := GitHub("secret")
@@ -338,7 +333,6 @@ func TestGitHubForm(t *testing.T) {
 	}
 }
 
-// Slack's message about rate limits has no event_id.
 func TestSlackRateLimited(t *testing.T) {
 	config := Slack("secret")
 	sample := func(name, minute string) hookeeptest.Sample {
@@ -376,7 +370,6 @@ func TestShopifyShop(t *testing.T) {
 	}
 }
 
-// Both providers send webhooks over the default limit.
 func TestLargeWebhooks(t *testing.T) {
 	for _, tt := range []struct {
 		config hookeep.SourceConfig
@@ -416,7 +409,6 @@ func TestPaystackResent(t *testing.T) {
 	)
 }
 
-// The two Paystack charges and the two Flutterwave statuses must not clash.
 func TestKeysAreDistinct(t *testing.T) {
 	hookeeptest.Check(t, PaystackDeprecated("test-api-key"),
 		hookeeptest.Sample{Name: "first", Body: []byte(paystackBody),

@@ -45,7 +45,7 @@ func post(t *testing.T, url, body string) int {
 	return response.StatusCode
 }
 
-// stall opens a connection that promises a body, sends part of it and waits.
+// stall sends part of the body it promises, and waits.
 func stall(t *testing.T, server *httptest.Server, promise, sent int) net.Conn {
 	t.Helper()
 	conn, err := net.Dial("tcp", server.Listener.Addr().String())
@@ -76,8 +76,6 @@ func largeBody(size int) string {
 	return `{"type":"paid","id":"evt_1","filler":"` + strings.Repeat("x", size) + `"}`
 }
 
-// waitFor polls until the condition holds, because the server notices some
-// events a moment after they happen.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
@@ -88,8 +86,6 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-// Stalled large bodies use memory, so they are limited, but they must not
-// affect small webhooks.
 func TestStalledLargeBodies(t *testing.T) {
 	ts := newTestSource(t, Config{MaxConcurrent: 2}, func(context.Context, Event) error { return nil })
 	server := startServer(t, ts)
@@ -146,7 +142,6 @@ func TestReadTimeoutEndsSlowRequests(t *testing.T) {
 	}
 }
 
-// A hanging handler is told when the provider gives up.
 func TestHangingHandlerIsCancelled(t *testing.T) {
 	started := make(chan struct{})
 	ts := newTestSource(t, Config{}, func(ctx context.Context, _ Event) error {
@@ -166,7 +161,6 @@ func TestHangingHandlerIsCancelled(t *testing.T) {
 	waitFor(t, "the handler to stop", func() bool { return len(ts.slots) == 0 })
 }
 
-// R10: the standard library's shutdown waits for running handlers.
 func TestShutdownWaitsForHandlers(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	ts := newTestSource(t, Config{}, func(context.Context, Event) error {
@@ -195,8 +189,6 @@ func TestShutdownWaitsForHandlers(t *testing.T) {
 	}
 }
 
-// Sends a mix of good and bad requests, then checks that no goroutines, places
-// or memory are left behind.
 func TestNoLeaksUnderMixedLoad(t *testing.T) {
 	keeper, err := New(Config{MaxBodyBytes: 100_000, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
@@ -240,8 +232,7 @@ func TestNoLeaksUnderMixedLoad(t *testing.T) {
 					r.Header.Set("X-Secret", c.secret)
 					response, err := client.Do(r)
 					if err != nil {
-						// The server may close the connection while an
-						// oversized body is still being sent.
+						// The server may close the connection early.
 						if c.status != 413 {
 							t.Error(err)
 						}
@@ -279,7 +270,6 @@ func TestNoLeaksUnderMixedLoad(t *testing.T) {
 	}
 }
 
-// The client declares a body that is too large, and then stalls.
 func TestDeclaredSizeIsCheckedFirst(t *testing.T) {
 	for _, tt := range []struct {
 		method   string
@@ -314,7 +304,7 @@ func startServerWithoutTimeout(t *testing.T, h http.Handler) *httptest.Server {
 	return server
 }
 
-// hidden is a ResponseWriter from middleware that forgot the Unwrap method.
+// hidden is middleware without an Unwrap method.
 type hidden struct{ http.ResponseWriter }
 
 func TestSlowClientsAreDisconnected(t *testing.T) {
@@ -374,8 +364,6 @@ func TestSlowClientsAreDisconnected(t *testing.T) {
 	}
 }
 
-// The limit is only for the body: a handler may take longer, and must still
-// be told when the provider disconnects.
 func TestReadTimeoutDoesNotAffectHandlers(t *testing.T) {
 	for _, http2 := range []bool{false, true} {
 		t.Run(fmt.Sprintf("http2=%v", http2), func(t *testing.T) {
@@ -436,7 +424,6 @@ func signed(url, body string) *http.Request {
 	return r
 }
 
-// BenchmarkSource measures hookeep alone, without a network.
 func BenchmarkSource(b *testing.B) {
 	source := benchmarkSource(b)
 	for _, size := range []int{1 << 10, 20 << 10, 1 << 20} {
@@ -457,8 +444,7 @@ func BenchmarkSource(b *testing.B) {
 	}
 }
 
-// BenchmarkServer sends 1 KiB webhooks over local connections. The client and
-// server share the CPU. "plain" is a net/http handler that only reads the body.
+// BenchmarkServer compares hookeep with a plain net/http handler.
 func BenchmarkServer(b *testing.B) {
 	plain := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) })
 	for _, target := range []struct {

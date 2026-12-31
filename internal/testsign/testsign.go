@@ -1,5 +1,4 @@
-// Package testsign lets hookeeptest sign requests with the secrets inside a
-// verifier, without giving apps a way to read or use those secrets.
+// Package testsign lets hookeeptest sign requests without exposing secrets to apps.
 package testsign
 
 import (
@@ -15,7 +14,6 @@ type Request struct {
 	Header http.Header
 	Body   []byte
 
-	// Time is when the request is signed.
 	Time time.Time
 
 	// PrivateKey finds the key that belongs to a public key in hex, or nil.

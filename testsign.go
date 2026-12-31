@@ -12,8 +12,7 @@ import (
 	"github.com/muhadev/hookeep/internal/testsign"
 )
 
-// Only packages in this module can reach this, so an app can't use a verifier
-// to sign requests by accident. Apps use hookeeptest.NewRequest.
+// Apps can't reach this package, so they can't sign requests by accident.
 func init() { testsign.Core = signTest }
 
 // signTest signs a request the way the provider would, with the first secret.
@@ -37,7 +36,7 @@ func signTest(verifier any, r *testsign.Request) error {
 			return err
 		}
 		prefix := v.headerPrefix()
-		// The same body gets the same ID, as if the provider had resent it.
+		// The same body gets the same ID, as if it were resent.
 		hash := sha256.Sum256(r.Body)
 		id := "msg_" + hex.EncodeToString(hash[:12])
 		sum := signHMAC(SHA256, keys, id+"."+timestamp+".", r.Body)
@@ -68,8 +67,7 @@ func signHMAC(algorithm Algorithm, secrets Secrets, before string, body []byte) 
 	return mac.Sum(nil)
 }
 
-// signTest sets the timestamp header and returns the text signed before the
-// body.
+// signTest sets the timestamp header and returns the text signed before the body.
 func (t Timestamp) signTest(r *testsign.Request, timestamp string) string {
 	if t == (Timestamp{}) {
 		return ""

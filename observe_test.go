@@ -26,7 +26,6 @@ func TestObserve(t *testing.T) {
 		want    Result
 	}{
 		{name: "handled", body: post(goodBody), want: Result{Type: "paid", Outcome: Handled, Status: 200}},
-		// Made-up types would each become a new time series.
 		{name: "ignored", body: post(`{"type":"` + marker + `"}`), want: Result{Outcome: Ignored, Status: 200}},
 		{name: "failed", body: post(goodBody), handler: fail(errors.New(marker)), want: Result{Type: "paid", Outcome: HandlerFailed, Status: 500}},
 		{name: "gave up", body: post(goodBody), handler: fail(Permanent(errors.New(marker))), want: Result{Type: "paid", Outcome: HandlerGaveUp, Status: 200}},
@@ -87,8 +86,6 @@ func TestObserveDuration(t *testing.T) {
 	})
 }
 
-// Broken metrics must not make the provider resend an event that was handled,
-// or use up the concurrency limit.
 func TestObservePanics(t *testing.T) {
 	ts := newTestSource(t, Config{MaxConcurrent: 1, Observe: func(context.Context, Result) { panic(marker) }},
 		func(context.Context, Event) error { return nil })

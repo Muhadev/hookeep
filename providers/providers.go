@@ -2,15 +2,10 @@
 //
 //	source, err := keeper.Source(providers.Stripe(os.Getenv("STRIPE_WEBHOOK_SECRET")))
 //
-// Pass more than one secret while you replace one. A missing secret is reported
-// by [hookeep.Keeper.Source].
+// Each function returns a plain [hookeep.SourceConfig] that you can change. Give
+// sources their own Name if you have two accounts with one provider.
 //
-// Each function returns a plain [hookeep.SourceConfig], so you can change any
-// part of it. If you have two accounts with one provider, give each source its
-// own Name.
-//
-// They follow the providers' documentation. Test with a real webhook before you
-// rely on one, and tell us if something differs.
+// They follow the providers' documentation, so test with a real webhook first.
 package providers
 
 import (
@@ -28,8 +23,7 @@ import (
 	"github.com/muhadev/hookeep/internal/testsign"
 )
 
-// Stripe receives Stripe webhooks. The secret is the endpoint's signing secret,
-// which starts with "whsec_".
+// Stripe receives Stripe webhooks. The secret is the endpoint's signing secret.
 func Stripe(secret string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "stripe",
@@ -43,14 +37,11 @@ func Stripe(secret string, others ...string) hookeep.SourceConfig {
 	}
 }
 
-// Paystack receives Paystack webhooks that carry the Paystack-Signature header.
-// The secret is the signing secret from the dashboard, which starts with
-// "whsec_".
+// Paystack receives Paystack webhooks that carry the Paystack-Signature header. The
+// secret is the signing secret from the dashboard.
 //
-// Paystack documents no event ID. For events that happen once for each object,
-// such as charge.success and transfer.success, the key is the event type with
-// data.id. For all others, such as refunds and subscriptions, it is a hash of
-// the body.
+// Paystack documents no event ID. The key is the event type and data.id for events
+// that happen once per object, and otherwise a hash of the body.
 func Paystack(signingSecret string, others ...string) hookeep.SourceConfig {
 	return paystack(hookeep.TimestampedHMAC{
 		Header:    "Paystack-Signature",
@@ -60,11 +51,8 @@ func Paystack(signingSecret string, others ...string) hookeep.SourceConfig {
 }
 
 // PaystackDeprecated receives Paystack webhooks that carry only the older
-// X-Paystack-Signature header. The secret is the account's API secret key.
-//
-// This signature has no timestamp. To move to [Paystack], create a signing
-// secret in the dashboard, wait until webhooks carry the new header, then
-// switch. See Paystack for how the key is chosen.
+// X-Paystack-Signature header, which has no timestamp. The secret is the account's
+// API secret key.
 func PaystackDeprecated(secretKey string, others ...string) hookeep.SourceConfig {
 	return paystack(hookeep.HMAC{
 		Header:    "X-Paystack-Signature",
@@ -84,24 +72,21 @@ func paystack(verifier hookeep.Verifier) hookeep.SourceConfig {
 			if err != nil {
 				return "", err
 			}
-			// Only list events that can't happen twice for one object. Wrongly
-			// listing one would make apps drop real events.
+			// Only list events that happen once per object, or real ones will be dropped.
 			switch event {
 			case "charge.success", "transfer.success", "transfer.reversed", "charge.dispute.create", "charge.dispute.resolve":
 				return hookeep.Join(hookeep.FromJSON("event"), hookeep.FromJSON("data", "id")).Extract(r)
 			}
-			// Refunds and subscriptions have no data.id, reminders repeat for
-			// one dispute, and some events have a list as their data.
 			return hookeep.BodyHash().Extract(r)
 		}),
 	}
 }
 
-// Flutterwave receives webhooks from Flutterwave's v4 API. The secret is the
-// secret hash from the dashboard.
+// Flutterwave receives webhooks from Flutterwave's v4 API. The secret is the secret
+// hash from the dashboard.
 //
-// The signature has no timestamp. Before giving value, look the transaction up
-// through Flutterwave's API and check its status, amount and currency.
+// The signature has no timestamp. Look the transaction up through Flutterwave's API
+// before giving value.
 func Flutterwave(secretHash string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "flutterwave",
@@ -112,8 +97,7 @@ func Flutterwave(secretHash string, others ...string) hookeep.SourceConfig {
 			Secrets:   hookeep.NewSecrets(secretHash, others...),
 		},
 		Type: hookeep.FromJSON("type"),
-		// Flutterwave's docs call the ID "webhook_id" in some places and "id"
-		// in others.
+		// The docs use both names.
 		Key: firstOf(hookeep.FromJSON("webhook_id"), hookeep.FromJSON("id")),
 	}
 }
@@ -121,12 +105,10 @@ func Flutterwave(secretHash string, others ...string) hookeep.SourceConfig {
 // FlutterwaveV3 receives webhooks from Flutterwave's v3 API. The secret is the
 // secret hash from the dashboard.
 //
-// It is weaker than [Flutterwave], because the header holds the secret hash
-// itself and doesn't show that the body is unchanged. Always look the
-// transaction up through Flutterwave's API before giving value.
+// The header holds the secret itself, so nothing shows that the body is unchanged.
+// Always look the transaction up through Flutterwave's API before giving value.
 //
-// Flutterwave sends some notices, such as refunds and virtual card debits,
-// without an event type. Theirs is [FlutterwaveOther].
+// Notices without an event type, such as refunds, get [FlutterwaveOther].
 func FlutterwaveV3(secretHash string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "flutterwave",
@@ -141,9 +123,8 @@ func FlutterwaveV3(secretHash string, others ...string) hookeep.SourceConfig {
 			}
 			return FlutterwaveOther, nil
 		})),
-		// There is no event ID. The status keeps a failed charge separate from
-		// a later success. Some events, such as subscription.cancelled, have
-		// no data.id.
+		// There is no event ID, and some events have no data.id. The status keeps a
+		// failed charge separate from a later success.
 		Key: firstOf(
 			hookeep.Join(
 				hookeep.FromJSON("event"),
@@ -155,26 +136,20 @@ func FlutterwaveV3(secretHash string, others ...string) hookeep.SourceConfig {
 	}
 }
 
-// FlutterwaveOther is the event type that [FlutterwaveV3] gives to notices that
-// don't have one. Look at the payload to see what happened.
+// FlutterwaveOther is the type that [FlutterwaveV3] gives to notices that have none.
 const FlutterwaveOther = "hookeep.other"
 
-// MpesaExpress receives the callback from M-Pesa Express, also called STK push,
-// in Safaricom's Daraja API. The event type is [MpesaExpressResult] whether or
-// not the customer paid: check ResultCode, where 0 means paid.
+// MpesaExpress receives the callback from M-Pesa Express (STK push). The event type
+// is [MpesaExpressResult] whether or not the customer paid: ResultCode 0 means
+// paid.
 //
-// SAFARICOM DOESN'T SIGN ITS CALLBACKS, so anyone who learns your URL can
-// send a false one. You choose the URL for each payment, so put a secret at the
-// end, as in https://example.com/webhooks/mobile/SECRET, and mount the source at
-// "/webhooks/mobile/". The secret must have at least 32 letters and digits. See
-// [hookeep.URLSecret] for how to keep it safe.
+// Safaricom doesn't sign its callbacks, so anyone who learns your URL can send a
+// false one. End the callback URL with a secret, as in
+// https://example.com/webhooks/mobile/SECRET, and mount the source at
+// "/webhooks/mobile/". See [hookeep.URLSecret].
 //
-// Even then, treat the callback only as a hint. Check that you started the
-// payment, by its CheckoutRequestID, and confirm the result with the M-Pesa
-// Express Query API before giving value. Safaricom may not resend a callback
-// that you failed to receive, so also query payments that never got one.
-//
-// It isn't for C2B confirmation and validation, which expect a reply.
+// Confirm every result with the M-Pesa Express Query API before giving value, and
+// query payments that never got a callback. C2B callbacks aren't supported.
 func MpesaExpress(urlSecret string, others ...string) hookeep.SourceConfig {
 	id := hookeep.FromJSON("Body", "stkCallback", "CheckoutRequestID")
 	return hookeep.SourceConfig{
@@ -186,41 +161,26 @@ func MpesaExpress(urlSecret string, others ...string) hookeep.SourceConfig {
 			}
 			return MpesaExpressResult, nil
 		}),
-		// The code is included so that a false callback, or an early failure,
-		// can't hide the real result.
+		// The code stops a false or early callback from hiding the real result.
 		Key: hookeep.Join(id, hookeep.FromJSON("Body", "stkCallback", "ResultCode")),
 	}
 }
 
-// MpesaExpressResult is the event type that [MpesaExpress] gives to every
-// callback, because Safaricom doesn't send one.
+// MpesaExpressResult is the event type of every [MpesaExpress] callback.
 const MpesaExpressResult = "stkCallback"
 
 // GitHub receives GitHub webhooks. Set the webhook's content type to
-// application/json: the other choice, a web form, is rejected. The event type is
-// GitHub's event name, such as "push".
+// application/json. The event type is GitHub's event name, such as "push".
 //
-// The type and key come from headers that GitHub doesn't sign, so someone who
-// captured a request could change them. Make handlers safe to repeat, and don't
-// rely on the type alone for anything sensitive.
-//
-// GITHUB DOESN'T RESEND FAILED WEBHOOKS by itself. You have 3 days to resend
-// them by hand or through its API. Webhooks of up to 25 MB, GitHub's own limit,
-// are accepted.
+// GitHub doesn't sign the headers that hold the type and key, so don't rely on them
+// for anything sensitive. It doesn't resend failed webhooks by itself either.
 func GitHub(secret string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name:         "github",
 		MaxBodyBytes: 25 << 20,
-		Verifier: hookeep.HMAC{
-			Header:    "X-Hub-Signature-256",
-			Prefix:    "sha256=",
-			Algorithm: hookeep.SHA256,
-			Encoding:  hookeep.Hex,
-			Secrets:   hookeep.NewSecrets(secret, others...),
-		},
+		Verifier:     hubSignature(hookeep.NewSecrets(secret, others...)),
 		Type: hookeep.ExtractorFunc(func(r hookeep.Request) (string, error) {
-			// Webhooks made through GitHub's API are forms unless you ask for
-			// JSON. Handlers expect JSON, and might drop the event.
+			// The default for webhooks made through the API, which handlers would misread.
 			if bytes.HasPrefix(r.Body, []byte("payload=")) {
 				return "", reason.Fixed("body is a web form: set the webhook's content type to application/json")
 			}
@@ -233,12 +193,8 @@ func GitHub(secret string, others ...string) hookeep.SourceConfig {
 // Shopify receives Shopify webhooks. The secret is the app's client secret. The
 // event type is the topic, such as "orders/create".
 //
-// The type and key come from headers that the signature doesn't cover. See
-// [GitHub] for what that means.
-//
-// The shop that sent the event is in Event.Header, as
-// event.Header.Get("X-Shopify-Shop-Domain"). Save it with the event if your app
-// serves several shops. It isn't signed either, so check that you know the shop.
+// The shop is in event.Header.Get("X-Shopify-Shop-Domain"). Shopify doesn't sign
+// the headers that hold the shop, type and key.
 func Shopify(clientSecret string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "shopify",
@@ -257,10 +213,7 @@ func Shopify(clientSecret string, others ...string) hookeep.SourceConfig {
 
 // Slack receives events from Slack's Events API, and answers its URL check. The
 // secret is the app's signing secret. The event type is the inner one, such as
-// "app_mention".
-//
-// It isn't for slash commands or interactive messages, which use another format
-// and expect a reply.
+// "app_mention". Slash commands and interactive messages aren't supported.
 func Slack(signingSecret string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "slack",
@@ -272,11 +225,9 @@ func Slack(signingSecret string, others ...string) hookeep.SourceConfig {
 			Secrets:   hookeep.NewSecrets(signingSecret, others...),
 			Timestamp: hookeep.Timestamp{Header: "X-Slack-Request-Timestamp", Format: "v0:{timestamp}:"},
 		},
-		// Messages about the app itself, such as app_rate_limited, have only an
-		// outer type.
+		// Messages such as app_rate_limited have no inner type or ID.
 		Type: firstOf(hookeep.FromJSON("event", "type"), hookeep.FromJSON("type")),
-		// Those messages have no ID either, but contain the time.
-		Key: firstOf(hookeep.FromJSON("event_id"), hookeep.BodyHash()),
+		Key:  firstOf(hookeep.FromJSON("event_id"), hookeep.BodyHash()),
 		Setup: hookeep.Setup{Post: func(_ context.Context, r hookeep.Request) (hookeep.Reply, bool, error) {
 			var body struct{ Type, Challenge string }
 			if json.Unmarshal(r.Body, &body) != nil || body.Type != "url_verification" {
@@ -287,16 +238,11 @@ func Slack(signingSecret string, others ...string) hookeep.SourceConfig {
 	}
 }
 
-// Zoom receives Zoom webhooks, and answers its URL check. The secret is the
-// app's secret token.
+// Zoom receives Zoom webhooks, and answers its URL check. The secret is the app's
+// secret token. The key is a hash of the body.
 //
-// Timestamps more than 5 minutes old are rejected, as in Zoom's own code. Zoom
-// resends failed events for over an hour, and doesn't say whether it signs them
-// again. If it doesn't, those are rejected too, so after your app has been down,
-// fetch what you missed from Zoom's API.
-//
-// Zoom documents no event ID, so the key is a hash of the body, which contains
-// the time of the event.
+// Timestamps over 5 minutes old are rejected. Zoom doesn't say whether it signs
+// resent events again, so fetch what you missed after an outage from its API.
 func Zoom(secretToken string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "zoom",
@@ -310,8 +256,7 @@ func Zoom(secretToken string) hookeep.SourceConfig {
 		},
 		Type: hookeep.FromJSON("event"),
 		Key:  hookeep.BodyHash(),
-		// The reply is made with the secret, so it must only be given to
-		// verified requests.
+		// The reply uses the secret, so only verified requests may get it.
 		Setup: hookeep.Setup{Post: func(_ context.Context, r hookeep.Request) (hookeep.Reply, bool, error) {
 			var body struct {
 				Event   string
@@ -335,26 +280,17 @@ func Zoom(secretToken string) hookeep.SourceConfig {
 }
 
 // Meta receives webhooks from WhatsApp, Messenger, Instagram and other Meta
-// products, and answers their URL check. The verify token is text you choose
-// and enter in Meta's dashboard. The event type is the body's "object", such as
-// "whatsapp_business_account".
+// products, and answers their URL check. The verify token is text you choose and
+// enter in Meta's dashboard. The event type is the body's "object".
 //
-// One webhook can carry several updates. Meta gives the webhook itself no ID,
-// so the key is a hash of the body. In your handler, go through every entry and
-// use each update's own ID, such as the message ID, to avoid repeating work.
-// The signature has no timestamp.
+// The key is a hash of the body, which can carry several updates. Go through every
+// entry, and use each update's own ID to avoid repeating work.
 func Meta(appSecret, verifyToken string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name:         "meta",
 		MaxBodyBytes: 3 << 20, // WhatsApp's documented limit is 3 MB.
 		Verifier: metaVerifier{
-			HMAC: hookeep.HMAC{
-				Header:    "X-Hub-Signature-256",
-				Prefix:    "sha256=",
-				Algorithm: hookeep.SHA256,
-				Encoding:  hookeep.Hex,
-				Secrets:   hookeep.NewSecrets(appSecret),
-			},
+			HMAC:        hubSignature(hookeep.NewSecrets(appSecret)),
 			verifyToken: hookeep.NewSecrets(verifyToken),
 		},
 		Type: hookeep.FromJSON("object"),
@@ -371,13 +307,23 @@ func Meta(appSecret, verifyToken string) hookeep.SourceConfig {
 	}
 }
 
+// hubSignature verifies the header that both GitHub and Meta use.
+func hubSignature(secrets hookeep.Secrets) hookeep.HMAC {
+	return hookeep.HMAC{
+		Header:    "X-Hub-Signature-256",
+		Prefix:    "sha256=",
+		Algorithm: hookeep.SHA256,
+		Encoding:  hookeep.Hex,
+		Secrets:   secrets,
+	}
+}
+
 // metaVerifier also checks at startup that the verify token is set.
 type metaVerifier struct {
 	hookeep.HMAC
 	verifyToken hookeep.Secrets
 }
 
-// Validate implements [hookeep.Validator].
 func (v metaVerifier) Validate() error {
 	if err := v.HMAC.Validate(); err != nil {
 		return fmt.Errorf("app secret: %w", err)
@@ -391,13 +337,10 @@ func (v metaVerifier) Validate() error {
 // SignTest implements [testsign.Signer].
 func (v metaVerifier) SignTest(r *testsign.Request) error { return testsign.Core(v.HMAC, r) }
 
-// Discord receives Discord's webhook events, and answers its URL check. The
-// public key is on the app's General Information page. The event type is the
-// inner one, such as "ENTITLEMENT_CREATE".
-//
-// Discord documents no event ID, so the key is a hash of the body, which
-// contains the time of the event. It isn't for interactions, such as slash
-// commands, which expect a reply.
+// Discord receives Discord's webhook events, and answers its URL check. The public
+// key is on the app's General Information page. The event type is the inner one,
+// such as "ENTITLEMENT_CREATE", and the key is a hash of the body. Interactions
+// aren't supported.
 func Discord(publicKey string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "discord",
@@ -417,15 +360,13 @@ func Discord(publicKey string) hookeep.SourceConfig {
 }
 
 // StandardWebhooks receives webhooks from any provider that follows
-// https://www.standardwebhooks.com with "webhook-" headers. Name the source
-// after the provider.
+// https://www.standardwebhooks.com. Name the source after the provider.
 func StandardWebhooks(name, secret string, others ...string) hookeep.SourceConfig {
 	return standard(name, "webhook-", hookeep.NewSecrets(secret, others...))
 }
 
-// Svix receives webhooks from providers that send them through Svix, with
-// "svix-" headers. Clerk and Resend are two of them. Name the source after the
-// provider.
+// Svix receives webhooks from providers that use Svix, such as Clerk and Resend.
+// Name the source after the provider.
 func Svix(name, secret string, others ...string) hookeep.SourceConfig {
 	return standard(name, "svix-", hookeep.NewSecrets(secret, others...))
 }
@@ -435,11 +376,10 @@ func standard(name, prefix string, secrets hookeep.Secrets) hookeep.SourceConfig
 		Name:     name,
 		Verifier: hookeep.StandardWebhooks{Secrets: secrets, HeaderPrefix: prefix},
 		Type:     hookeep.FromJSON("type"),
-		Key:      hookeep.FromHeader(prefix + "id"), // Covered by the signature.
+		Key:      hookeep.FromHeader(prefix + "id"),
 	}
 }
 
-// firstOf returns the first value that can be read.
 func firstOf(extractors ...hookeep.Extractor) hookeep.Extractor {
 	return hookeep.ExtractorFunc(func(r hookeep.Request) (value string, err error) {
 		for _, e := range extractors {

@@ -15,8 +15,7 @@ func requestWith(header, value, body string) Request {
 	return Request{Header: http.Header{http.CanonicalHeaderKey(header): {value}}, Body: []byte(body)}
 }
 
-// The expected signatures come from outside this library: RFC 4231 test case
-// 2, GitHub's documentation and the openssl command.
+// Signatures from RFC 4231, GitHub's docs and the openssl command.
 func TestHMAC(t *testing.T) {
 	const rfcBody = "what do ya want for nothing?"
 	const rfc512 = "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea250554" +
@@ -176,7 +175,6 @@ func TestSharedSecret(t *testing.T) {
 	}
 }
 
-// Whatever the header says, it must not be accepted without the signature.
 func FuzzTimestampedHMAC(f *testing.F) {
 	f.Add("t=1700000000,v1=" + timestampedSHA256)
 	f.Add("t=,v1=")

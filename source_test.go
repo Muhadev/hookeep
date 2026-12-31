@@ -15,8 +15,7 @@ import (
 
 const goodBody = `{"type":"paid","id":"evt_1"}`
 
-// testSource accepts requests with the header "X-Secret: s3cret" and records
-// the order in which its parts run.
+// testSource records the order in which its parts run.
 type testSource struct {
 	*Source
 	logs  bytes.Buffer
@@ -393,8 +392,6 @@ type invalid struct{ VerifierFunc }
 
 func (invalid) Validate() error { return errors.New("no secret") }
 
-// quietSource returns a source whose secret is "s3cret", for tests that need
-// several sources or unusual settings.
 func quietSource(t *testing.T, keeper *Keeper, name string, change func(*SourceConfig), handler HandlerFunc) *Source {
 	t.Helper()
 	config := SourceConfig{

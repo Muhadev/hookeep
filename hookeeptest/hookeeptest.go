@@ -15,41 +15,34 @@ import (
 	"github.com/muhadev/hookeep"
 )
 
-// Sample is a webhook to check, usually one recorded from the provider's test
-// mode. Remove personal data and use a secret you have since replaced before
-// committing one.
+// Sample is a webhook to check, usually recorded from the provider's test mode.
+// Remove personal data and live secrets before committing one.
 type Sample struct {
-	// Name labels the sample in test output.
 	Name string
 
-	// Path is the URL path of the request. It is only needed for
-	// [hookeep.URLSecret]. The default is "/".
+	// Path defaults to "/". Only [hookeep.URLSecret] needs it.
 	Path string
 
 	Header http.Header
 
-	// Body is the raw body. It must match what the provider sent byte for
-	// byte, or the signature won't match.
+	// Body must match what the provider sent byte for byte.
 	Body []byte
 
-	// SentAt is when the provider signed the request. The sample is checked as
-	// if it were that time, so recorded webhooks don't expire. It is only
-	// needed for signatures that include a timestamp.
+	// SentAt is when the provider signed the request, for signatures that include a
+	// timestamp. The sample is checked as if it were that time.
 	SentAt time.Time
 }
 
-// Check sends each sample through a source with the given configuration, and
-// logs its type and key. The test fails if:
+// Check sends each sample through a source and logs its type and key. The test
+// fails if:
 //
 //   - a sample is rejected
-//   - samples with different bodies share a key, because your app would treat
-//     the second event as a duplicate and drop it
-//   - samples with the same body have different keys, because your app would
-//     process an event again each time the provider resends it
+//   - samples with different bodies share a key
+//   - samples with the same body have different keys
 //
-// Include samples of every event type you handle, two events of the same type,
-// and a resent copy of one event if you can. Each sample runs in a
-// [testing/synctest] bubble, so custom verifiers can't use the network.
+// Include two events of the same type, and a resent copy of one if you can. Each
+// sample runs in a [testing/synctest] bubble, so custom verifiers can't use the
+// network.
 func Check(t *testing.T, config hookeep.SourceConfig, samples ...Sample) {
 	t.Helper()
 	if len(samples) == 0 {
@@ -96,8 +89,6 @@ func check(t *testing.T, config hookeep.SourceConfig, samples []Sample) (problem
 	return problems
 }
 
-// receive runs a sample through a real source, so it is treated exactly as a
-// request to the app would be.
 func receive(t *testing.T, config hookeep.SourceConfig, sample Sample) (event hookeep.Event, err error) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
@@ -107,7 +98,7 @@ func receive(t *testing.T, config hookeep.SourceConfig, sample Sample) (event ho
 				err = fmt.Errorf("SentAt is before %d", time.Now().UTC().Year())
 				return
 			}
-			time.Sleep(wait) // Moves the bubble's clock, without really waiting.
+			time.Sleep(wait) // Moves the bubble's clock.
 		}
 
 		var logs bytes.Buffer
@@ -131,7 +122,7 @@ func receive(t *testing.T, config hookeep.SourceConfig, sample Sample) (event ho
 		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(sample.Body))
 		for name, values := range sample.Header {
 			for _, value := range values {
-				r.Header.Add(name, value) // Accepts names in any letter case.
+				r.Header.Add(name, value)
 			}
 		}
 		request := hookeep.Request{URL: r.URL, Header: r.Header, Body: sample.Body}
@@ -151,7 +142,6 @@ func receive(t *testing.T, config hookeep.SourceConfig, sample Sample) (event ho
 	return event, err
 }
 
-// onlyReason drops the time, level and source name from log output.
 func onlyReason(_ []string, a slog.Attr) slog.Attr {
 	switch a.Key {
 	case slog.TimeKey, slog.LevelKey, "source":

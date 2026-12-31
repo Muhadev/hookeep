@@ -9,7 +9,6 @@ import (
 	"github.com/muhadev/hookeep"
 )
 
-// stripeConfig matches the source in examples/quickstart.
 func stripeConfig() hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "stripe",

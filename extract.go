@@ -8,14 +8,12 @@ import (
 	"unicode/utf8"
 )
 
-// maxValueBytes limits event types, keys and source names. Apps can rely on
-// it when choosing column types.
+// maxValueBytes limits event types, keys and source names.
 const maxValueBytes = 255
 
-// Extractor reads a value, such as the event type or key, from a verified
-// request. The request gets a 400 response if there is an error, or if the
-// value is empty, longer than 255 bytes, not valid UTF-8 or contains a zero
-// byte. The text of a custom extractor's error is neither sent nor logged.
+// Extractor reads a value, such as the event type or key, from a verified request.
+// The request gets a 400 on an error, or if the value is empty, over 255 bytes or
+// not valid text.
 type Extractor interface {
 	Extract(r Request) (string, error)
 }
@@ -34,7 +32,6 @@ func (f ExtractorFunc) Validate() error {
 	return nil
 }
 
-// extract runs an extractor and checks the value it returns.
 func extract(e Extractor, r Request) (string, error) {
 	value, err := e.Extract(r)
 	if err != nil {
@@ -57,9 +54,8 @@ func checkValue(value string) error {
 	return nil
 }
 
-// FromJSON reads a string or whole number from a JSON body. The path names
-// each nested field in turn: FromJSON("data", "id") reads {"data":{"id":...}}.
-// Names are case-sensitive, and numbers of any size are read exactly.
+// FromJSON reads a string or whole number from a JSON body. The path names each
+// nested field: FromJSON("data", "id") reads {"data":{"id":...}}.
 func FromJSON(path ...string) Extractor { return jsonExtractor(path) }
 
 type jsonExtractor []string
@@ -88,8 +84,7 @@ func (path jsonExtractor) Extract(r Request) (string, error) {
 		raw = field
 	}
 
-	// Work on the number's text. Converting it to float64 would round large
-	// IDs, and two events could end up with the same key.
+	// Keep numbers as text: float64 would round large IDs.
 	if isWholeNumber(string(raw)) {
 		return string(raw), nil
 	}
@@ -100,8 +95,7 @@ func (path jsonExtractor) Extract(r Request) (string, error) {
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return "", failure("body is not JSON of the expected shape")
 	}
-	// The decoder replaces invalid text with U+FFFD, which could also make two
-	// different keys equal.
+	// The decoder replaces invalid text with U+FFFD, which could make two keys equal.
 	if strings.ContainsRune(value, utf8.RuneError) {
 		return "", failure("JSON field is not valid text")
 	}
@@ -113,8 +107,8 @@ func isWholeNumber(s string) bool {
 	return digits != "" && strings.Trim(digits, "0123456789") == ""
 }
 
-// FromHeader reads a request header, which must appear exactly once. Most
-// providers don't sign their headers, so prefer [FromJSON] for keys.
+// FromHeader reads a request header, which must appear exactly once. Headers
+// usually aren't signed, so prefer [FromJSON] for keys.
 func FromHeader(name string) Extractor { return headerExtractor(name) }
 
 type headerExtractor string
@@ -128,13 +122,8 @@ func (name headerExtractor) Validate() error {
 
 func (name headerExtractor) Extract(r Request) (string, error) { return r.header(string(name)) }
 
-// BodyHash returns a hash of the whole body, for providers whose events have no
-// ID and no combination of fields that is unique.
-//
-// Use it only if every body contains something that changes from one event to
-// the next, such as the time of the event. Otherwise two separate events with
-// the same content would share a key. The provider must also resend events
-// without changing a single byte.
+// BodyHash hashes the whole body, for events that have no ID. Use it only if every
+// body contains something unique, such as the time of the event.
 func BodyHash() Extractor {
 	return ExtractorFunc(func(r Request) (string, error) {
 		sum := sha256.Sum256(r.Body)
@@ -142,9 +131,7 @@ func BodyHash() Extractor {
 	})
 }
 
-// Join combines several values into one, for providers whose events have no
-// unique ID of their own. Every value must be present. Different lists of
-// values never give the same result.
+// Join combines several values into one key. Every value must be present.
 func Join(extractors ...Extractor) Extractor { return joinExtractor(extractors) }
 
 type joinExtractor []Extractor

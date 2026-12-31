@@ -4,17 +4,9 @@ Notable changes to hookeep. Versions follow [Semantic Versioning](https://semver
 
 ## Unreleased
 
-### Added
+## v0.1.0-alpha.1 - 2026-12-31
 
-- `providers` package with ready-made configurations for Stripe, Paystack, Flutterwave, GitHub, Shopify, Slack, Zoom, Meta, Discord, Svix and Standard Webhooks. They follow the providers' docs, but haven't been tried against real webhooks.
-- `SourceConfig.Setup` answers the requests some providers send to check your URL.
-- `StandardWebhooks` and `Ed25519` verifiers.
-- `HMAC.Timestamp`, for signatures that cover a timestamp from another header.
-- `BodyHash`, a key for events that have no ID.
-
-## v0.1.0-alpha.1 - 2026-12-30
-
-The first version to try. Not for production yet: the examples haven't been tried against real webhooks, and nobody but the author has reviewed the security. The API may change.
+The first version to try. Not for production yet: the providers haven't been tried against real webhooks, and nobody but the author has reviewed the security. The API may change.
 
 ### Added
 
@@ -22,5 +14,10 @@ The first version to try. Not for production yet: the examples haven't been trie
 - Verify HMAC, timestamped HMAC and shared-secret signatures, or use your own function.
 - Accept several secrets at once, so that one can be replaced without downtime.
 - Read an event's type and key from JSON, headers or your own function.
+- `providers` package with ready-made configurations for Stripe, Paystack, Flutterwave, GitHub, Shopify, Slack, Zoom, Meta, Discord, Svix and Standard Webhooks. They follow the providers' docs, but haven't been tried against real webhooks.
+- `SourceConfig.Setup` answers the requests some providers send to check your URL.
+- `StandardWebhooks` and `Ed25519` verifiers.
+- `HMAC.Timestamp`, for signatures that cover a timestamp from another header.
+- `BodyHash`, a key for events that have no ID.
 - Examples for Stripe, Paystack and Flutterwave.
 - `hookeeptest`, which checks your configuration against sample webhooks.

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -323,4 +324,29 @@ func FuzzStandardWebhooks(f *testing.F) {
 			t.Errorf("accepted %q", value)
 		}
 	})
+}
+
+func TestURLSecret(t *testing.T) {
+	const current, old = "current-secret_0123456789abcdefgh", "previous-secret-0123456789abcdefgh"
+	v := URLSecret{Secrets: NewSecrets(current, old)}
+	for path, ok := range map[string]bool{
+		"/hooks/" + current:       true,
+		"/hooks/" + old:           true,
+		current:                   true,
+		"/hooks/" + current + "/": false,
+		"/" + current + "/x":      false,
+		"/hooks/x" + current:      false,
+		"/hooks/":                 false,
+		"":                        false,
+	} {
+		if err := v.Verify(t.Context(), Request{URL: &url.URL{Path: path}}); (err == nil) != ok {
+			t.Errorf("%q: err = %v, want ok = %v", path, err, ok)
+		}
+	}
+	if v.Verify(t.Context(), Request{}) == nil {
+		t.Error("accepted a request without a URL")
+	}
+	if (URLSecret{}).Verify(t.Context(), Request{URL: &url.URL{Path: "/"}}) == nil {
+		t.Error("the zero value accepted a request")
+	}
 }

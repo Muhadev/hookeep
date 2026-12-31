@@ -549,11 +549,15 @@ func (v SharedSecret) Verify(ctx context.Context, r Request) error {
 	if err != nil {
 		return err
 	}
+	return matchSecret(v.Secrets, value)
+}
+
+func matchSecret(secrets Secrets, value string) error {
 	// Hashing first makes the lengths equal, so timing doesn't reveal the
 	// secret's length.
 	got := sha256.Sum256([]byte(value))
 	matched := false
-	for _, secret := range v.Secrets.values {
+	for _, secret := range secrets.values {
 		want := sha256.Sum256([]byte(secret))
 		if hmac.Equal(got[:], want[:]) {
 			matched = true
@@ -570,4 +574,49 @@ func (v SharedSecret) validate() error {
 		return failure("no header name")
 	}
 	return v.Secrets.validate()
+}
+
+// URLSecret verifies that the last part of the URL's path is a secret, as in
+// https://example.com/webhooks/acme/SECRET. It is for providers that don't
+// authenticate their webhooks at all but let you choose the URL. Mount the
+// source with a pattern that ends in a slash, such as "/webhooks/acme/".
+//
+// THIS IS THE WEAKEST CHECK. Like [SharedSecret], it doesn't show that the body
+// is unchanged. URLs are also often written to the logs of proxies and web
+// servers, so keep this one out of yours. Treat the webhook only as a hint that
+// something happened, and confirm it through the provider's API.
+type URLSecret struct {
+	// Secrets must each have at least 32 characters: letters, digits, "-" and
+	// "_". Generate one with: openssl rand -hex 32
+	Secrets Secrets
+}
+
+const minURLSecret = 32
+
+// Verify implements [Verifier].
+func (v URLSecret) Verify(ctx context.Context, r Request) error {
+	if err := v.validate(); err != nil {
+		return err
+	}
+	if r.URL == nil {
+		return failure("no URL")
+	}
+	return matchSecret(v.Secrets, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+}
+
+func (v URLSecret) validate() error {
+	if err := v.Secrets.validate(); err != nil {
+		return err
+	}
+	for _, secret := range v.Secrets.values {
+		if len(secret) < minURLSecret {
+			return failure("a URL secret is shorter than 32 characters")
+		}
+		for _, c := range secret {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+				return failure("a URL secret has characters other than letters, digits, - and _")
+			}
+		}
+	}
+	return nil
 }

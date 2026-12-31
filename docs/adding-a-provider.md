@@ -14,6 +14,7 @@ Find three things in the provider's webhook docs: how it signs requests, where t
 | `webhook-id`, `webhook-timestamp` and `webhook-signature` headers | `StandardWebhooks` |
 | An Ed25519 signature, checked with a public key | `Ed25519` |
 | The secret itself | `SharedSecret`. Use it only if there is no signature |
+| Nothing at all | `URLSecret`, with a secret at the end of your URL. It is the weakest option, so confirm everything through the provider's API |
 | Anything else | `VerifierFunc` |
 
 GitHub, for example, signs the body:

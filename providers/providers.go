@@ -44,9 +44,10 @@ func Stripe(secret string, others ...string) hookeep.SourceConfig {
 // The secret is the signing secret from the dashboard, which starts with
 // "whsec_".
 //
-// Paystack documents no event ID, so the key combines the event type with
-// data.id. Check that this suits every event you handle: an event type that can
-// happen twice for the same object needs another field in the key.
+// Paystack documents no event ID. For events that happen once for each object,
+// such as charge.success and transfer.success, the key is the event type with
+// data.id. For all others, such as refunds and subscriptions, it is a hash of
+// the body.
 func Paystack(signingSecret string, others ...string) hookeep.SourceConfig {
 	return paystack(hookeep.TimestampedHMAC{
 		Header:    "Paystack-Signature",
@@ -75,7 +76,21 @@ func paystack(verifier hookeep.Verifier) hookeep.SourceConfig {
 		Name:     "paystack",
 		Verifier: verifier,
 		Type:     hookeep.FromJSON("event"),
-		Key:      hookeep.Join(hookeep.FromJSON("event"), hookeep.FromJSON("data", "id")),
+		Key: hookeep.ExtractorFunc(func(r hookeep.Request) (string, error) {
+			event, err := hookeep.FromJSON("event").Extract(r)
+			if err != nil {
+				return "", err
+			}
+			// Only list events that can't happen twice for one object. Wrongly
+			// listing one would make apps drop real events.
+			switch event {
+			case "charge.success", "transfer.success", "transfer.reversed", "charge.dispute.create", "charge.dispute.resolve":
+				return hookeep.Join(hookeep.FromJSON("event"), hookeep.FromJSON("data", "id")).Extract(r)
+			}
+			// Refunds and subscriptions have no data.id, reminders repeat for
+			// one dispute, and some events have a list as their data.
+			return hookeep.BodyHash().Extract(r)
+		}),
 	}
 }
 
@@ -106,6 +121,9 @@ func Flutterwave(secretHash string, others ...string) hookeep.SourceConfig {
 // It is weaker than [Flutterwave], because the header holds the secret hash
 // itself and doesn't show that the body is unchanged. Always look the
 // transaction up through Flutterwave's API before giving value.
+//
+// Flutterwave sends some notices, such as refunds and virtual card debits,
+// without an event type. Theirs is [FlutterwaveOther].
 func FlutterwaveV3(secretHash string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "flutterwave",
@@ -113,16 +131,67 @@ func FlutterwaveV3(secretHash string, others ...string) hookeep.SourceConfig {
 			Header:  "verif-hash",
 			Secrets: hookeep.NewSecrets(secretHash, others...),
 		},
-		Type: hookeep.FromJSON("event"),
+		Type: firstOf(hookeep.FromJSON("event"), hookeep.ExtractorFunc(func(r hookeep.Request) (string, error) {
+			var body map[string]json.RawMessage
+			if err := json.Unmarshal(r.Body, &body); err != nil || len(body) == 0 || body["event"] != nil {
+				return "", errors.New("no event type")
+			}
+			return FlutterwaveOther, nil
+		})),
 		// There is no event ID. The status keeps a failed charge separate from
-		// a later success.
-		Key: hookeep.Join(
-			hookeep.FromJSON("event"),
-			hookeep.FromJSON("data", "id"),
-			hookeep.FromJSON("data", "status"),
+		// a later success. Some events, such as subscription.cancelled, have
+		// no data.id.
+		Key: firstOf(
+			hookeep.Join(
+				hookeep.FromJSON("event"),
+				hookeep.FromJSON("data", "id"),
+				hookeep.FromJSON("data", "status"),
+			),
+			hookeep.BodyHash(),
 		),
 	}
 }
+
+// FlutterwaveOther is the event type that [FlutterwaveV3] gives to notices that
+// don't have one. Look at the payload to see what happened.
+const FlutterwaveOther = "hookeep.other"
+
+// MpesaExpress receives the callback from M-Pesa Express, also called STK push,
+// in Safaricom's Daraja API. The event type is [MpesaExpressResult] whether or
+// not the customer paid: check ResultCode, where 0 means paid.
+//
+// SAFARICOM DOESN'T SIGN ITS CALLBACKS, so anyone who learns your URL can
+// send a false one. You choose the URL for each payment, so put a secret at the
+// end, as in https://example.com/webhooks/mobile/SECRET, and mount the source at
+// "/webhooks/mobile/". The secret must have at least 32 letters and digits. See
+// [hookeep.URLSecret] for how to keep it safe.
+//
+// Even then, treat the callback only as a hint. Check that you started the
+// payment, by its CheckoutRequestID, and confirm the result with the M-Pesa
+// Express Query API before giving value. Safaricom may not resend a callback
+// that you failed to receive, so also query payments that never got one.
+//
+// It isn't for C2B confirmation and validation, which expect a reply.
+func MpesaExpress(urlSecret string, others ...string) hookeep.SourceConfig {
+	id := hookeep.FromJSON("Body", "stkCallback", "CheckoutRequestID")
+	return hookeep.SourceConfig{
+		Name:     "mpesa",
+		Verifier: hookeep.URLSecret{Secrets: hookeep.NewSecrets(urlSecret, others...)},
+		Type: hookeep.ExtractorFunc(func(r hookeep.Request) (string, error) {
+			if _, err := id.Extract(r); err != nil {
+				return "", err
+			}
+			return MpesaExpressResult, nil
+		}),
+		// The code is included so that a false callback, or an early failure,
+		// can't hide the real result.
+		Key: hookeep.Join(id, hookeep.FromJSON("Body", "stkCallback", "ResultCode")),
+	}
+}
+
+// MpesaExpressResult is the event type that [MpesaExpress] gives to every
+// callback, because Safaricom doesn't send one.
+const MpesaExpressResult = "stkCallback"
 
 // GitHub receives GitHub webhooks. Set the webhook's content type to
 // application/json. The event type is GitHub's event name, such as "push".

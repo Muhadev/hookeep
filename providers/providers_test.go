@@ -253,7 +253,8 @@ func TestMissingSecrets(t *testing.T) {
 		"Shopify": Shopify(""), "Slack": Slack(""), "Zoom": Zoom(""), "Discord": Discord(""),
 		"Meta, app secret": Meta("", "token"), "Meta, verify token": Meta("secret", ""),
 		"StandardWebhooks": StandardWebhooks("a", ""), "Svix": Svix("a", "whsec_"),
-		"StandardWebhooks, not base64": StandardWebhooks("a", "whsec_!"), "second Stripe secret": Stripe("a", ""),
+		"StandardWebhooks, not base64": StandardWebhooks("a", "whsec_!"), "second Stripe secret": Stripe("a", ""), "OPay": OPay(""), "second OPay secret": OPay("a", ""),
+		"MpesaExpress": MpesaExpress(""), "MpesaExpress, short": MpesaExpress("secret"),
 	} {
 		keeper, err := hookeep.New(hookeep.Config{})
 		if err != nil {

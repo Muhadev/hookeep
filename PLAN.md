@@ -22,8 +22,8 @@ R10 (finish running handlers before shutting down) needs no code: handlers run d
 | 3. Prove reliability and security | the parts of K that still apply | Evidence for the promises | `v0.1.0-beta.1` |
 | 4. Launch | rest of L | Documented, supported v0.1 | none |
 | 5. More providers | **new** | One-line setup for common providers | `v0.1.0` |
-| 6. African payments | **new** | OPay and M-Pesa, and more Paystack and Flutterwave events | `v0.2.0` |
-| 7. Developer tools | **new** | Signed test webhooks and metrics | `v0.3.0` |
+| 6. African payments | **new** | OPay, M-Pesa Express, and more Paystack and Flutterwave events | `v0.1.0` |
+| 7. Developer tools | **new** | Signed test webhooks and metrics | `v0.2.0` |
 
 ## Decisions
 
@@ -166,10 +166,23 @@ Tag `v0.1.0` once this and the open items in Phases 2 to 4 are done.
 
 ## Phase 6: African payments
 
-Start this after a few developers have used v0.1, and let their needs decide the order.
+The plan was to wait for feedback on v0.1 first. It was brought forward, so it ships in `v0.1.0` too.
 
-- OPay and M-Pesa. First find out how each one signs webhooks. If M-Pesa callbacks aren't signed, decide whether hookeep can support them safely at all.
-- Checked keys for more Paystack and Flutterwave events, such as transfers, refunds and subscriptions.
+**Build**
+- [x] OPay, for callbacks with a signature in the body.
+- [x] M-Pesa Express (STK push).
+- [x] Paystack and Flutterwave v3 events without a `data.id`, such as refunds and subscriptions. The first version of these keys would have rejected them.
+
+**Decisions**
+- **M-Pesa signs nothing.** hookeep supports it only with a long secret in the URL, checked at startup, and says plainly that the payment must be confirmed through Safaricom's API.
+- M-Pesa C2B is left out, because it expects a reply that handlers can't give.
+- OPay's newer callbacks, signed in a header, are left out. Its docs don't make clear which payments use them or how the timestamp is written.
+- OPay signs a few values, not the raw body, so bodies with repeated fields are rejected.
+- If it isn't certain that a key is unique, use a hash of the body. The worst case is then an event handled twice, not a real event dropped.
+
+**Done when**
+- [x] Tests pass with samples built from the docs and signed with `openssl`.
+- [ ] Each one has accepted a real delivery, or its docs say that it hasn't.
 
 ## Phase 7: Developer tools
 
@@ -203,6 +216,9 @@ These were agreed after the brief was written.
 - [Zoom webhooks](https://developers.zoom.us/docs/api/webhooks/)
 - [Meta webhooks](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/)
 - [Discord webhook events](https://docs.discord.com/developers/events/webhook-events)
+- [OPay: callback signature](https://documentation.opaycheckout.com/callback-signature)
+- [M-Pesa Express](https://developer.safaricom.co.ke/apis/MpesaExpressSimulate)
+- [Paystack refunds](https://paystack.com/docs/payments/refunds/) and [subscriptions](https://paystack.com/docs/payments/subscriptions/)
 - [Shopify: verify deliveries](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries)
 - [Hookdeck's webhook notes](https://github.com/hookdeck/webhook-skills), a second source for most providers
 - [Flutterwave webhooks](https://developer.flutterwave.com/docs/webhooks) and [Hookdeck's notes on them](https://github.com/hookdeck/webhook-skills/blob/main/skills/flutterwave-webhooks/SKILL.md)

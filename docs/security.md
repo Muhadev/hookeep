@@ -16,6 +16,8 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 | Very large body | 413 above the limit, which is 1 MiB by default | `TestResponses`, `TestBodyLimitIsInclusive` |
 | Too many requests | 503 above the limit, which is 100 at once by default | `TestConcurrencyLimit` |
 | Slow or stalled clients blocking real webhooks | A request counts towards the limit only once its body has been read. Large bodies have a separate limit | `TestStalledClientsDoNotBlockWebhooks`, `TestStalledLargeBodies` |
+| Fields changed in a body that is only partly signed (OPay) | Every signed field is checked. Bodies that two JSON parsers could read differently are rejected | `TestOPay`, `FuzzOPay` |
+| Guessing the URL of a provider that signs nothing (M-Pesa) | The URL must end in a secret of at least 32 characters, or the app doesn't start | `TestURLSecret`, `TestMpesaExpress`, `TestConfigErrors` |
 | Panic in a handler | Recovered, and the response is 500 | `TestResponses`, `TestNoLeaksUnderMixedLoad` |
 | Secrets or customer data in logs and responses | Never written, including the text of your errors and panics | `TestResponses`, `TestCustomErrorTextIsNotLogged`, `TestPrintingHidesSecretsAndPayloads` |
 | Compromised dependency | None are used. CI actions are pinned to commits and have read-only access | The `lint` job in [ci.yml](../.github/workflows/ci.yml) |
@@ -26,7 +28,8 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 - **Use HTTPS.** Signatures don't hide the contents, and `SharedSecret` sends the secret itself.
 - **Save each event only once**, using its source and key. An attacker who captured a request can send it again: within 5 minutes for most signatures with a timestamp (90 for Zoom), at any time for those without.
 - **Prefer keys from the signed body.** Headers usually aren't signed, so an attacker can change them. That applies to the type and key from GitHub and Shopify.
-- **Confirm payments with the provider's API** before giving value, above all with `SharedSecret`.
+- **Confirm payments with the provider's API** before giving value, above all with `SharedSecret`, `URLSecret` and OPay, which signs only some fields.
+- **Keep secret URLs out of logs.** With `URLSecret`, the secret is part of the address, which proxies and web servers often log.
 - **Protect saved payloads.** They can contain personal data.
 - **Expect log noise.** Each rejected request writes one warning, so an attacker can fill your logs. Rate limit the endpoint, or raise the log level, if that matters to you.
 

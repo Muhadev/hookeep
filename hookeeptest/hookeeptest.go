@@ -22,6 +22,10 @@ type Sample struct {
 	// Name labels the sample in test output.
 	Name string
 
+	// Path is the URL path of the request. It is only needed for
+	// [hookeep.URLSecret]. The default is "/".
+	Path string
+
 	Header http.Header
 
 	// Body is the raw body. It must match what the provider sent byte for
@@ -120,7 +124,11 @@ func receive(t *testing.T, config hookeep.SourceConfig, sample Sample) (event ho
 			err = sourceErr
 			return
 		}
-		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(sample.Body))
+		path := sample.Path
+		if path == "" {
+			path = "/"
+		}
+		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(sample.Body))
 		for name, values := range sample.Header {
 			for _, value := range values {
 				r.Header.Add(name, value) // Accepts names in any letter case.

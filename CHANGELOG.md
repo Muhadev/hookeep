@@ -14,8 +14,9 @@ The first version to try. Not for production yet: the providers haven't been tri
 - Verify HMAC, timestamped HMAC and shared-secret signatures, or use your own function.
 - Accept several secrets at once, so that one can be replaced without downtime.
 - Read an event's type and key from JSON, headers or your own function.
-- `providers` package with ready-made configurations for Stripe, Paystack, Flutterwave, GitHub, Shopify, Slack, Zoom, Meta, Discord, Svix and Standard Webhooks. They follow the providers' docs, but haven't been tried against real webhooks.
+- `providers` package with ready-made configurations for Stripe, Paystack, Flutterwave, GitHub, OPay, M-Pesa Express, Shopify, Slack, Zoom, Meta, Discord, Svix and Standard Webhooks. They follow the providers' docs, but haven't been tried against real webhooks.
 - `SourceConfig.Setup` answers the requests some providers send to check your URL.
+- `URLSecret`, for providers that sign nothing. It is the weakest check, so read its docs first.
 - `StandardWebhooks` and `Ed25519` verifiers.
 - `HMAC.Timestamp`, for signatures that cover a timestamp from another header.
 - `BodyHash`, a key for events that have no ID.

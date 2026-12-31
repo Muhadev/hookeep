@@ -215,6 +215,9 @@ func TestConfigErrors(t *testing.T) {
 			c.Verifier = hmac
 		},
 		"standard webhooks, empty": func(c *SourceConfig) { c.Verifier = StandardWebhooks{} },
+		"URL secret, empty":        func(c *SourceConfig) { c.Verifier = URLSecret{} },
+		"URL secret, short":        func(c *SourceConfig) { c.Verifier = URLSecret{Secrets: NewSecrets(strings.Repeat("a", 31))} },
+		"URL secret, slash":        func(c *SourceConfig) { c.Verifier = URLSecret{Secrets: NewSecrets(strings.Repeat("a/", 20))} },
 		"ed25519, no keys":         func(c *SourceConfig) { c.Verifier = Ed25519{Header: "X-Sig"} },
 		"ed25519, bad key":         func(c *SourceConfig) { c.Verifier = Ed25519{Header: "X-Sig", PublicKeys: []string{"abcd"}} },
 		"shared secret, empty":     func(c *SourceConfig) { c.Verifier = SharedSecret{} },

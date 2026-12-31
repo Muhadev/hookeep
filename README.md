@@ -91,6 +91,8 @@ Install it with `go get github.com/muhadev/hookeep`.
 | Stripe | `providers.Stripe` | |
 | Paystack | `providers.Paystack` | `PaystackDeprecated` for the older signature. [Example](examples/paystack/main.go) |
 | Flutterwave | `providers.Flutterwave` | `FlutterwaveV3` for the v3 API. [Example](examples/flutterwave/main.go) |
+| OPay | `providers.OPay` | Payment callbacks signed in the body. Read its docs: only some fields are signed |
+| M-Pesa Express (STK push) | `providers.MpesaExpress` | **Callbacks aren't signed.** Read its docs first |
 | GitHub | `providers.GitHub` | |
 | Shopify | `providers.Shopify` | |
 | Slack | `providers.Slack` | Events API. Answers the URL check |
@@ -163,6 +165,7 @@ func TestStripe(t *testing.T) {
 - Signatures are checked against the raw body before anything is parsed, routed or saved.
 - A missing verifier or empty secret stops your app at startup.
 - hookeep never logs secrets, signatures, payloads or the text of handler errors. Log what you need inside your handler.
+- Some providers don't sign everything: Flutterwave v3 and M-Pesa sign nothing, and OPay signs only some fields. Confirm those payments through the provider's API.
 - An attacker who captures a request can send it to you again: within 5 minutes for most signatures with a timestamp (90 for Zoom), at any time for those without. The unique constraint above stops it from being saved twice.
 - Slow or stalled clients can't block real webhooks. Set `ReadTimeout` on your server, as in the example, to disconnect them.
 - A source accepts several secrets at once, so you can replace one without downtime.

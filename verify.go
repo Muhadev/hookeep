@@ -157,7 +157,8 @@ func (e Encoding) decode(s string) ([]byte, error) {
 	case Hex:
 		return hex.DecodeString(s)
 	case Base64:
-		return base64.StdEncoding.DecodeString(s)
+		// Strict, so that a signature has only one accepted spelling.
+		return base64.StdEncoding.Strict().DecodeString(s)
 	}
 	return nil, failure("unknown encoding")
 }

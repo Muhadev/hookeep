@@ -264,6 +264,7 @@ func TestStandardWebhooks(t *testing.T) {
 		{name: "too old", verifier: good, signature: standardSignature, after: 5*time.Minute + time.Second},
 		{name: "only another version", verifier: good, signature: "v1a" + standardSignature[2:]},
 		{name: "not base64", verifier: good, signature: "v1,!"},
+		{name: "other spelling of the signature", verifier: good, signature: strings.Replace(standardSignature, "1OE=", "1OH=", 1)},
 		{name: "too many signatures", verifier: good, signature: strings.Repeat(other+" ", 10) + standardSignature},
 		{name: "header too long", verifier: good, signature: standardSignature + strings.Repeat(" x", 3000)},
 		{name: "changed ID", verifier: good, signature: standardSignature, change: func(r *Request) { r.Header.Set("webhook-id", "msg_2") }},
@@ -317,6 +318,7 @@ const discardKey = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707
 func FuzzStandardWebhooks(f *testing.F) {
 	f.Add(standardSignature)
 	f.Add("v1, v1,= ,v1")
+	f.Add(strings.Replace(standardSignature, "1OE=", "1OH=", 1)) // Once accepted.
 	f.Fuzz(func(t *testing.T, value string) {
 		v := StandardWebhooks{Secrets: NewSecrets(standardSecret), Tolerance: 1 << 62}
 		err := v.Verify(t.Context(), standardRequest(value))

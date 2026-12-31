@@ -6,11 +6,12 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 
 | Threat | Protection | Evidence |
 |---|---|---|
-| Forged event | The signature is checked against the raw body before anything uses it | `TestHMAC`, `TestTimestampedHMAC`, `TestHMACRejectsEveryChangedByte`, `FuzzTimestampedHMAC`; `TestResponses` checks the order of steps |
+| Forged event | The signature is checked against the raw body before anything uses it | `TestHMAC`, `TestTimestampedHMAC`, `TestHMACRejectsEveryChangedByte`, `TestStandardWebhooks`, `TestEd25519`, `TestProviders`, `FuzzTimestampedHMAC`, `FuzzStandardWebhooks`; `TestResponses` checks the order of steps |
 | Guessing a secret from response times | Signatures and secrets are compared with `hmac.Equal` | By code review: `matchHMAC` and `SharedSecret.Verify` in [verify.go](../verify.go) |
 | Choosing a weaker signature | Only the configured algorithm and `v1` entries are accepted | `TestHMAC`, `TestTimestampedHMAC` |
-| Missing or empty secret | An error at startup. Verifiers also reject every request without a secret | `TestConfigErrors`, `TestHMAC`, `TestSharedSecret` |
-| Old request sent again | Timestamps more than 5 minutes from now are rejected, if the provider signs one | `TestTimestampedHMAC` |
+| Missing or empty secret | An error at startup. Verifiers also reject every request without a secret | `TestConfigErrors`, `TestHMAC`, `TestSharedSecret`, `TestMissingSecrets` |
+| Setup requests used to get text signed with your secret, or to show a page from your domain | Signed setup requests are answered only after the signature is checked. GET requests must carry your token. Replies are sent as plain text or JSON, and browsers are told not to guess another type | `TestSetup`, `TestSetupRequests` |
+| Old request sent again | Timestamps more than 5 minutes from now are rejected, if the provider signs one. Zoom gets 90 minutes, because it may resend events with the old timestamp | `TestTimestampedHMAC`, `TestHMACWithTimestampHeader`, `TestStandardWebhooks`, `TestOldRequests` |
 | Real event dropped because of a wrong key | Unclear keys are rejected, large numbers are read exactly, and joined values can't clash | `TestFromJSON`, `FuzzFromJSON`, `FuzzJoin`; `hookeeptest.Check` tests your own setup |
 | Very large body | 413 above the limit, which is 1 MiB by default | `TestResponses`, `TestBodyLimitIsInclusive` |
 | Too many requests | 503 above the limit, which is 100 at once by default | `TestConcurrencyLimit` |
@@ -23,8 +24,8 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 
 - **Set `ReadTimeout` on `http.Server`.** hookeep limits large bodies, but each open connection can still use up to 32 KiB or so. Limit connections with a reverse proxy if you expect abuse.
 - **Use HTTPS.** Signatures don't hide the contents, and `SharedSecret` sends the secret itself.
-- **Save each event only once**, using its source and key. An attacker who captured a request can send it again: within 5 minutes if the signature has a timestamp, at any time if it doesn't.
-- **Prefer keys from the signed body.** Headers usually aren't signed, so an attacker can change them.
+- **Save each event only once**, using its source and key. An attacker who captured a request can send it again: within 5 minutes for most signatures with a timestamp (90 for Zoom), at any time for those without.
+- **Prefer keys from the signed body.** Headers usually aren't signed, so an attacker can change them. That applies to the type and key from GitHub and Shopify.
 - **Confirm payments with the provider's API** before giving value, above all with `SharedSecret`.
 - **Protect saved payloads.** They can contain personal data.
 - **Expect log noise.** Each rejected request writes one warning, so an attacker can fill your logs. Rate limit the endpoint, or raise the log level, if that matters to you.

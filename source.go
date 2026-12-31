@@ -38,20 +38,47 @@ func (s *Source) Handle(eventType string, handler HandlerFunc) {
 
 // ServeHTTP receives one webhook.
 func (s *Source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch status := s.receive(w, r); status {
+	status, reply := s.receive(w, r)
+	switch status {
 	case http.StatusOK:
-		w.WriteHeader(status)
+		reply.write(w)
 	case http.StatusMethodNotAllowed:
-		w.Header().Set("Allow", http.MethodPost)
+		allow := http.MethodPost
+		if s.config.Setup.Get != nil {
+			allow = "GET, POST"
+		}
+		w.Header().Set("Allow", allow)
 		fallthrough
 	default:
 		http.Error(w, http.StatusText(status), status)
 	}
 }
 
-// receive handles a webhook and returns the response status. The order of the
-// steps matters: nothing may use the body before it has been verified.
-func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
+// write sends a reply, or an empty 200 response if r is nil.
+func (r *Reply) write(w http.ResponseWriter) {
+	if r == nil {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if len(r.Body) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	contentType := r.ContentType
+	if contentType == "" {
+		contentType = "text/plain; charset=utf-8"
+	}
+	// Replies often repeat text from the request. Without this, a browser could
+	// be tricked into treating that text as a page.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", contentType)
+	_, _ = w.Write(r.Body)
+}
+
+// receive handles a request and returns the response status, with a reply if it
+// was a setup request. The order of the steps matters: nothing may use the body
+// before it has been verified.
+func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int, reply *Reply) {
 	log := func(level slog.Level, message string, attrs ...slog.Attr) {
 		attrs = append([]slog.Attr{slog.String("source", s.config.Name)}, attrs...)
 		s.keeper.logger.LogAttrs(r.Context(), level, "hookeep: "+message, attrs...)
@@ -59,12 +86,26 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
 	defer func() {
 		if recover() != nil { // The value may hold payload data, so don't log it.
 			log(slog.LevelError, "recovered from a panic", slog.Any("stack", callers()))
-			status = http.StatusInternalServerError
+			status, reply = http.StatusInternalServerError, nil
 		}
 	}()
 
+	if r.Method == http.MethodGet && s.config.Setup.Get != nil {
+		if !acquire(s.keeper.slots) {
+			log(slog.LevelWarn, "rejected a setup request: too many at once")
+			return http.StatusServiceUnavailable, nil
+		}
+		defer release(s.keeper.slots)
+		reply, err := s.config.Setup.Get(r.Context(), Request{URL: r.URL, Header: r.Header})
+		if err != nil {
+			log(slog.LevelWarn, "rejected a setup request")
+			return http.StatusUnauthorized, nil
+		}
+		log(slog.LevelInfo, "answered a setup request")
+		return http.StatusOK, &reply
+	}
 	if r.Method != http.MethodPost {
-		return http.StatusMethodNotAllowed
+		return http.StatusMethodNotAllowed, nil
 	}
 
 	// Anyone can send a request, so nothing here may let a slow or unverified
@@ -75,7 +116,7 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
 	if err == nil && len(body) == smallBodyBytes {
 		if !acquire(s.keeper.largeSlots) {
 			log(slog.LevelWarn, "rejected a webhook: too many large bodies at once")
-			return http.StatusServiceUnavailable
+			return http.StatusServiceUnavailable, nil
 		}
 		defer release(s.keeper.largeSlots)
 		var rest []byte
@@ -85,33 +126,45 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			log(slog.LevelWarn, "rejected a webhook: body is too large")
-			return http.StatusRequestEntityTooLarge
+			return http.StatusRequestEntityTooLarge, nil
 		}
 		log(slog.LevelWarn, "rejected a webhook: body could not be read")
-		return http.StatusBadRequest
+		return http.StatusBadRequest, nil
 	}
 
 	if !acquire(s.keeper.slots) {
 		log(slog.LevelWarn, "rejected a webhook: too many at once")
-		return http.StatusServiceUnavailable
+		return http.StatusServiceUnavailable, nil
 	}
 	defer release(s.keeper.slots)
 	request := Request{URL: r.URL, Header: r.Header, Body: body}
 
 	if err := s.config.Verifier.Verify(r.Context(), request); err != nil {
 		log(slog.LevelWarn, "rejected a webhook: verification failed", reason(err))
-		return http.StatusUnauthorized
+		return http.StatusUnauthorized, nil
+	}
+
+	if s.config.Setup.Post != nil {
+		reply, ok, err := s.config.Setup.Post(r.Context(), request)
+		if err != nil {
+			log(slog.LevelError, "rejected a setup request: can't answer it")
+			return http.StatusBadRequest, nil
+		}
+		if ok {
+			log(slog.LevelInfo, "answered a setup request")
+			return http.StatusOK, &reply
+		}
 	}
 
 	eventType, err := extract(s.config.Type, request)
 	if err != nil {
 		log(slog.LevelError, "rejected a webhook: can't read the event type", reason(err))
-		return http.StatusBadRequest
+		return http.StatusBadRequest, nil
 	}
 	handler := s.handlers[eventType]
 	if handler == nil {
 		log(slog.LevelDebug, "ignored an event with no handler", slog.String("type", eventType))
-		return http.StatusOK
+		return http.StatusOK, nil
 	}
 	// Read the key only when it is needed. Events nobody handles may have a
 	// different shape, and rejecting them would make the provider resend them.
@@ -119,7 +172,7 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
 	if err != nil {
 		log(slog.LevelError, "rejected a webhook: can't read the event key",
 			slog.String("type", eventType), reason(err))
-		return http.StatusBadRequest
+		return http.StatusBadRequest, nil
 	}
 
 	event := Event{
@@ -132,12 +185,12 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (status int) {
 	if err := handler(r.Context(), event); err != nil {
 		if IsPermanent(err) {
 			log(slog.LevelError, "handler failed permanently", slog.Any("event", event))
-			return http.StatusOK
+			return http.StatusOK, nil
 		}
 		log(slog.LevelError, "handler failed", slog.Any("event", event))
-		return http.StatusInternalServerError
+		return http.StatusInternalServerError, nil
 	}
-	return http.StatusOK
+	return http.StatusOK, nil
 }
 
 // acquire takes a place in a limit, or reports false if it is full.

@@ -1,15 +1,18 @@
 # Adding a provider
 
-For any provider, find three things in its webhook docs: how it signs requests, where the event type is, and what identifies an event.
+The [providers](../providers/providers.go) package has ready-made configurations. The [README](../README.md#providers) lists them. This guide is for providers that aren't there.
 
-There are ready-made examples for [Stripe](../examples/quickstart/main.go), [Paystack](../examples/paystack/main.go) and [Flutterwave](../examples/flutterwave/main.go).
+Find three things in the provider's webhook docs: how it signs requests, where the event type is, and what identifies an event.
 
 ## 1. The signature
 
 | The provider sends | Use |
 |---|---|
 | A signature of the body | `HMAC` |
+| A signature of the body and a timestamp from another header | `HMAC` with `Timestamp` |
 | `t=...,v1=...`, a signature of a timestamp and the body | `TimestampedHMAC` |
+| `webhook-id`, `webhook-timestamp` and `webhook-signature` headers | `StandardWebhooks` |
+| An Ed25519 signature, checked with a public key | `Ed25519` |
 | The secret itself | `SharedSecret`. Use it only if there is no signature |
 | Anything else | `VerifierFunc` |
 
@@ -30,36 +33,26 @@ config := hookeep.SourceConfig{
 }
 ```
 
-For other schemes, write a function. This one verifies [Standard Webhooks](https://www.standardwebhooks.com), which many providers use:
+For other schemes, write a function. This one is for a provider that signs the full address of your webhook followed by the body:
 
 ```go
-func standardWebhooks(secret string) (hookeep.Verifier, error) {
-	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
-	if err != nil || len(key) == 0 {
-		return nil, errors.New("webhook secret is missing or not valid")
-	}
+func signedAddress(address, secret string) hookeep.Verifier {
 	return hookeep.VerifierFunc(func(_ context.Context, r hookeep.Request) error {
-		id, timestamp := r.Header.Get("webhook-id"), r.Header.Get("webhook-timestamp")
-		seconds, err := strconv.ParseInt(timestamp, 10, 64)
-		if err != nil || time.Since(time.Unix(seconds, 0)).Abs() > 5*time.Minute {
-			return errors.New("bad timestamp")
+		if secret == "" {
+			return errors.New("no secret")
 		}
-		mac := hmac.New(sha256.New, key)
-		mac.Write([]byte(id + "." + timestamp + "."))
+		got, err := base64.StdEncoding.DecodeString(r.Header.Get("X-Acme-Signature"))
+		if err != nil {
+			return errors.New("signature is not valid base64")
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(address))
 		mac.Write(r.Body)
-		want := mac.Sum(nil)
-		for signature := range strings.FieldsSeq(r.Header.Get("webhook-signature")) {
-			encoded, ok := strings.CutPrefix(signature, "v1,")
-			if !ok {
-				continue
-			}
-			got, err := base64.StdEncoding.DecodeString(encoded)
-			if err == nil && hmac.Equal(got, want) {
-				return nil
-			}
+		if !hmac.Equal(got, mac.Sum(nil)) {
+			return errors.New("signature doesn't match")
 		}
-		return errors.New("no matching signature")
-	}), nil
+		return nil
+	})
 }
 ```
 
@@ -99,6 +92,28 @@ Avoid these mistakes:
 
 A header such as GitHub's delivery ID works, but usually isn't signed. Someone who captured a request could change it, so make those handlers safe to repeat.
 
-## 4. Test it
+If there is nothing to combine, `BodyHash()` uses a hash of the whole body. It only works if every body contains something that changes, such as the time of the event, and the provider resends events without changing a byte.
+
+## 4. Setup requests
+
+Some providers check that the URL is yours before they send events. Answer them with the `Setup` field:
+
+- `Post` is for requests that are signed like events. It runs only after the signature has been checked.
+- `Get` is for GET requests. They aren't signed, so **anyone can send one**. Check the token the provider sends, and never use a secret to compute the reply.
+
+```go
+setup := hookeep.Setup{
+	Get: func(_ context.Context, r hookeep.Request) (hookeep.Reply, error) {
+		query := r.URL.Query()
+		token := os.Getenv("ACME_VERIFY_TOKEN")
+		if token == "" || !hmac.Equal([]byte(query.Get("token")), []byte(token)) {
+			return hookeep.Reply{}, errors.New("wrong token")
+		}
+		return hookeep.Reply{Body: []byte(query.Get("challenge"))}, nil
+	},
+}
+```
+
+## 5. Test it
 
 Record a few webhooks from the provider's test mode, and check them with `hookeeptest.Check`, as shown in the [README](../README.md#testing-your-setup). Include two events of the same type and, if you can, a resent one.

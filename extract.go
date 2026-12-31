@@ -1,6 +1,8 @@
 package hookeep
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
@@ -124,6 +126,20 @@ func (name headerExtractor) validate() error {
 }
 
 func (name headerExtractor) Extract(r Request) (string, error) { return r.header(string(name)) }
+
+// BodyHash returns a hash of the whole body, for providers whose events have no
+// ID and no combination of fields that is unique.
+//
+// Use it only if every body contains something that changes from one event to
+// the next, such as the time of the event. Otherwise two separate events with
+// the same content would share a key. The provider must also resend events
+// without changing a single byte.
+func BodyHash() Extractor {
+	return ExtractorFunc(func(r Request) (string, error) {
+		sum := sha256.Sum256(r.Body)
+		return hex.EncodeToString(sum[:]), nil
+	})
+}
 
 // Join combines several values into one, for providers whose events have no
 // unique ID of their own. Every value must be present. Different lists of

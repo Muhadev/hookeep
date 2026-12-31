@@ -1,4 +1,4 @@
-# hookeep: phase plan to v0.1
+# hookeep: phase plan
 
 hookeep is a Go library that receives, verifies and reliably processes webhooks from any provider, inside the developer's own app.
 
@@ -20,7 +20,10 @@ R10 (finish running handlers before shutting down) needs no code: handlers run d
 | 1. Receive and verify | B, C, D | A secure webhook endpoint | none |
 | 2. Prove it's generic | J | Stripe, Paystack and Flutterwave examples, and a test helper | `v0.1.0-alpha.1` |
 | 3. Prove reliability and security | the parts of K that still apply | Evidence for the promises | `v0.1.0-beta.1` |
-| 4. Launch | rest of L | Documented, supported v0.1 | `v0.1.0` |
+| 4. Launch | rest of L | Documented, supported v0.1 | none |
+| 5. More providers | **new** | One-line setup for common providers | `v0.1.0` |
+| 6. African payments | **new** | OPay and M-Pesa, and more Paystack and Flutterwave events | `v0.2.0` |
+| 7. Developer tools | **new** | Signed test webhooks and metrics | `v0.3.0` |
 
 ## Decisions
 
@@ -35,6 +38,8 @@ R10 (finish running handlers before shutting down) needs no code: handlers run d
 ## Security model
 
 hookeep is a public, unauthenticated endpoint inside someone's app, often handling payments. These rules apply in every phase.
+
+**Security controls fail closed.** Missing or invalid configuration stops the app at startup. It never weakens or skips a check. This holds for every provider, so limits and the order of steps live in the shared receiver, and a provider's configuration only says how to verify, and where the type and key are.
 
 | Threat | Rule |
 |---|---|
@@ -134,7 +139,44 @@ Tag `v0.1.0-beta.1`.
 - [ ] Three outside developers have used it.
 - [ ] A fresh project can install it from the public Go proxy and run the quick start.
 
-Tag `v0.1.0`.
+Phase 5 comes before the `v0.1.0` tag.
+
+## Phase 5: More providers
+
+Added after comparing hookeep with similar libraries. Its gaps were ready-made providers, Ed25519 and setup requests.
+
+**Build**
+- [x] Setup requests for Meta, Slack, Zoom and Discord.
+- [x] Built-in Standard Webhooks and Ed25519 verifiers, and HMAC with a timestamp from another header.
+- [x] A `providers` package. The core has no provider code.
+
+**Security**
+- Answer a signed setup request only after checking its signature. Zoom's reply is made with the secret, so answering anyone would let strangers get text signed.
+- GET setup requests can't be signed, so they must carry the developer's token.
+
+**Open questions**
+- Zoom doesn't say whether resent events get a new timestamp, so its limit is 90 minutes instead of 5.
+- Zoom, Meta and Discord document no event ID, so their key is a hash of the body. This is right only if they resend the same bytes.
+
+**Done when**
+- [x] Every provider passes tests with samples built from its docs and signed with `openssl`.
+- [ ] Each one has accepted a real delivery, or its docs say that it hasn't.
+
+Tag `v0.1.0` once this and the open items in Phases 2 to 4 are done.
+
+## Phase 6: African payments
+
+Start this after a few developers have used v0.1, and let their needs decide the order.
+
+- OPay and M-Pesa. First find out how each one signs webhooks. If M-Pesa callbacks aren't signed, decide whether hookeep can support them safely at all.
+- Checked keys for more Paystack and Flutterwave events, such as transfers, refunds and subscriptions.
+
+## Phase 7: Developer tools
+
+- A helper that signs test webhooks, so developers can test handlers without a provider.
+- A hook for metrics that never receives secrets or payloads.
+
+Still out of scope: storage, workers and sending webhooks.
 
 ## Additions to the brief
 
@@ -157,4 +199,10 @@ These were agreed after the brief was written.
 - [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
 - [Stripe webhooks](https://docs.stripe.com/webhooks)
 - [Paystack webhooks](https://paystack.com/docs/v2/developer-tools/integration/webhooks)
+- [Slack: request URLs](https://docs.slack.dev/apis/events-api/using-http-request-urls/)
+- [Zoom webhooks](https://developers.zoom.us/docs/api/webhooks/)
+- [Meta webhooks](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/)
+- [Discord webhook events](https://docs.discord.com/developers/events/webhook-events)
+- [Shopify: verify deliveries](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries)
+- [Hookdeck's webhook notes](https://github.com/hookdeck/webhook-skills), a second source for most providers
 - [Flutterwave webhooks](https://developer.flutterwave.com/docs/webhooks) and [Hookdeck's notes on them](https://github.com/hookdeck/webhook-skills/blob/main/skills/flutterwave-webhooks/SKILL.md)

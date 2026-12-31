@@ -2,6 +2,7 @@ package hookeep
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -183,16 +184,22 @@ func matchHMAC(algorithm Algorithm, secrets Secrets, signatures [][]byte, parts 
 	return matched
 }
 
-// HMAC verifies a header that holds an HMAC of the request body.
+// HMAC verifies a header that holds an HMAC of the request body, or of a
+// timestamp and the body.
 //
-// The signature has no timestamp, so a captured request stays valid forever.
-// Only your own check for duplicate keys protects against it being sent again.
+// Without a timestamp, a captured request stays valid forever. Only your own
+// check for duplicate keys protects against it being sent again.
 type HMAC struct {
 	Header    string
 	Prefix    string // Text before the signature, such as "sha256=". Optional.
 	Algorithm Algorithm
 	Encoding  Encoding
 	Secrets   Secrets
+
+	// Timestamp is for signatures that also cover a timestamp from another
+	// header. If the timestamp is in the same header as the signature, use
+	// [TimestampedHMAC].
+	Timestamp Timestamp
 }
 
 // Verify implements [Verifier].
@@ -212,7 +219,11 @@ func (v HMAC) Verify(ctx context.Context, r Request) error {
 	if err != nil {
 		return failure("signature is not encoded as expected")
 	}
-	if !matchHMAC(v.Algorithm, v.Secrets, [][]byte{signature}, r.Body) {
+	before, err := v.Timestamp.signedText(r)
+	if err != nil {
+		return err
+	}
+	if !matchHMAC(v.Algorithm, v.Secrets, [][]byte{signature}, []byte(before), r.Body) {
 		return failure("signature doesn't match")
 	}
 	return nil
@@ -222,7 +233,73 @@ func (v HMAC) validate() error {
 	if v.Encoding != Hex && v.Encoding != Base64 {
 		return failure("unknown encoding")
 	}
+	if err := v.Timestamp.validate(); err != nil {
+		return err
+	}
 	return validateHMAC(v.Header, v.Algorithm, v.Secrets)
+}
+
+// Timestamp describes a signed timestamp that has its own header. The zero
+// value means that there isn't one.
+type Timestamp struct {
+	// Header holds the time of signing, in seconds since 1970.
+	Header string
+
+	// Format is the text that is signed before the body, with "{timestamp}"
+	// in place of the timestamp. Slack, for example, uses "v0:{timestamp}:".
+	Format string
+
+	// Tolerance is how far the timestamp may be from the current time, in
+	// either direction. The default is 5 minutes. Use more if the provider
+	// resends events without signing them again.
+	Tolerance time.Duration
+}
+
+const timestampPlaceholder = "{timestamp}"
+
+func (t Timestamp) validate() error {
+	switch {
+	case t == Timestamp{}:
+		return nil
+	case t.Header == "":
+		return failure("no timestamp header name")
+	case strings.Count(t.Format, timestampPlaceholder) != 1:
+		return failure("timestamp format must contain {timestamp} once")
+	case t.Tolerance < 0:
+		return failure("tolerance is negative")
+	}
+	return nil
+}
+
+// signedText checks the timestamp and returns the text signed before the body.
+func (t Timestamp) signedText(r Request) (string, error) {
+	if t == (Timestamp{}) {
+		return "", nil
+	}
+	value, err := r.header(t.Header)
+	if err != nil {
+		return "", failure("timestamp header is missing or repeated")
+	}
+	if err := checkTimestamp(value, t.Tolerance); err != nil {
+		return "", err
+	}
+	return strings.Replace(t.Format, timestampPlaceholder, value, 1), nil
+}
+
+// checkTimestamp reports whether a time in Unix seconds is recent. A zero
+// tolerance means the default.
+func checkTimestamp(value string, tolerance time.Duration) error {
+	seconds, err := strconv.ParseUint(value, 10, 40) // Digits only, and safe for time.Unix.
+	if err != nil {
+		return failure("timestamp is not valid")
+	}
+	if tolerance == 0 {
+		tolerance = defaultTolerance
+	}
+	if time.Since(time.Unix(int64(seconds), 0)).Abs() > tolerance {
+		return failure("timestamp is too far from the current time")
+	}
+	return nil
 }
 
 // TimestampedHMAC verifies a header such as "t=1700000000,v1=5257a8...", where
@@ -252,16 +329,8 @@ func (v TimestampedHMAC) Verify(ctx context.Context, r Request) error {
 	if err != nil {
 		return err
 	}
-	seconds, err := strconv.ParseUint(timestamp, 10, 40) // Digits only, and safe for time.Unix.
-	if err != nil {
-		return failure("timestamp is not valid")
-	}
-	tolerance := v.Tolerance
-	if tolerance == 0 {
-		tolerance = defaultTolerance
-	}
-	if time.Since(time.Unix(int64(seconds), 0)).Abs() > tolerance {
-		return failure("timestamp is too far from the current time")
+	if err := checkTimestamp(timestamp, v.Tolerance); err != nil {
+		return err
 	}
 	if !matchHMAC(v.Algorithm, v.Secrets, signatures, []byte(timestamp), []byte("."), r.Body) {
 		return failure("signature doesn't match")
@@ -306,6 +375,158 @@ func parseTimestamped(header string) (timestamp string, signatures [][]byte, err
 		return "", nil, failure("too many signatures")
 	}
 	return timestamp, signatures, nil
+}
+
+// StandardWebhooks verifies the scheme described at
+// https://www.standardwebhooks.com, which many providers use. It supports
+// symmetric "v1" signatures.
+type StandardWebhooks struct {
+	// Secrets are the base64 secrets from the provider, with or without the
+	// "whsec_" at the start.
+	Secrets Secrets
+
+	// HeaderPrefix is the start of the header names. The default is
+	// "webhook-". Providers that send webhooks through Svix use "svix-".
+	HeaderPrefix string
+
+	// Tolerance is how far the timestamp may be from the current time, in
+	// either direction. The default is 5 minutes.
+	Tolerance time.Duration
+}
+
+// Verify implements [Verifier].
+func (v StandardWebhooks) Verify(ctx context.Context, r Request) error {
+	keys, err := v.keys()
+	if err != nil {
+		return err
+	}
+	prefix := v.HeaderPrefix
+	if prefix == "" {
+		prefix = "webhook-"
+	}
+	id, err := r.header(prefix + "id")
+	if err != nil {
+		return err
+	}
+	timestamp, err := r.header(prefix + "timestamp")
+	if err != nil {
+		return err
+	}
+	header, err := r.header(prefix + "signature")
+	if err != nil {
+		return err
+	}
+	if err := checkTimestamp(timestamp, v.Tolerance); err != nil {
+		return err
+	}
+
+	if len(header) > maxSignatureHeader {
+		return failure("signature header is too long")
+	}
+	var signatures [][]byte
+	for entry := range strings.FieldsSeq(header) {
+		encoded, ok := strings.CutPrefix(entry, "v1,")
+		if !ok {
+			continue // Another version, such as an asymmetric signature.
+		}
+		signature, err := Base64.decode(encoded)
+		if err != nil {
+			return failure("signature is not encoded as expected")
+		}
+		signatures = append(signatures, signature)
+	}
+	switch {
+	case len(signatures) == 0:
+		return failure("no v1 signature")
+	case len(signatures) > maxSignatures:
+		return failure("too many signatures")
+	}
+	if !matchHMAC(SHA256, keys, signatures, []byte(id+"."+timestamp+"."), r.Body) {
+		return failure("signature doesn't match")
+	}
+	return nil
+}
+
+func (v StandardWebhooks) validate() error {
+	if v.Tolerance < 0 {
+		return failure("tolerance is negative")
+	}
+	_, err := v.keys()
+	return err
+}
+
+// keys decodes the secrets.
+func (v StandardWebhooks) keys() (Secrets, error) {
+	if err := v.Secrets.validate(); err != nil {
+		return Secrets{}, err
+	}
+	var keys Secrets
+	for _, secret := range v.Secrets.values {
+		key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+		if err != nil {
+			return Secrets{}, failure("a secret is not valid base64")
+		}
+		if len(key) == 0 {
+			return Secrets{}, failure("a secret is empty")
+		}
+		keys.values = append(keys.values, string(key))
+	}
+	return keys, nil
+}
+
+// Ed25519 verifies a header that holds a hex Ed25519 signature, which is made
+// with a private key that only the provider has.
+type Ed25519 struct {
+	Header string
+
+	// PublicKeys are the provider's public keys, in hex. A request is accepted
+	// if it matches any of them.
+	PublicKeys []string
+
+	// Timestamp is for signatures that also cover a timestamp.
+	Timestamp Timestamp
+}
+
+// Verify implements [Verifier].
+func (v Ed25519) Verify(ctx context.Context, r Request) error {
+	if err := v.validate(); err != nil {
+		return err
+	}
+	value, err := r.header(v.Header)
+	if err != nil {
+		return err
+	}
+	signature, err := hex.DecodeString(value)
+	if err != nil {
+		return failure("signature is not encoded as expected")
+	}
+	before, err := v.Timestamp.signedText(r)
+	if err != nil {
+		return err
+	}
+	message := append([]byte(before), r.Body...)
+	for _, text := range v.PublicKeys {
+		key, err := hex.DecodeString(text)
+		if err == nil && ed25519.Verify(key, message, signature) {
+			return nil
+		}
+	}
+	return failure("signature doesn't match")
+}
+
+func (v Ed25519) validate() error {
+	if v.Header == "" {
+		return failure("no header name")
+	}
+	if len(v.PublicKeys) == 0 {
+		return failure("no public keys")
+	}
+	for _, text := range v.PublicKeys {
+		if key, err := hex.DecodeString(text); err != nil || len(key) != ed25519.PublicKeySize {
+			return failure("a public key is not 32 bytes of hex")
+		}
+	}
+	return v.Timestamp.validate()
 }
 
 // SharedSecret verifies a header that holds the secret itself.

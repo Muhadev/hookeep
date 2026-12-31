@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/muhadev/hookeep"
+	"github.com/muhadev/hookeep/providers"
 )
 
 func main() {
@@ -17,16 +18,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	stripe, err := keeper.Source(hookeep.SourceConfig{
-		Name: "stripe",
-		Verifier: hookeep.TimestampedHMAC{
-			Header:    "Stripe-Signature",
-			Algorithm: hookeep.SHA256,
-			Secrets:   hookeep.NewSecrets(os.Getenv("STRIPE_WEBHOOK_SECRET")),
-		},
-		Type: hookeep.FromJSON("type"),
-		Key:  hookeep.FromJSON("id"),
-	})
+	stripe, err := keeper.Source(providers.Stripe(os.Getenv("STRIPE_WEBHOOK_SECRET")))
 	if err != nil {
 		log.Fatal(err)
 	}

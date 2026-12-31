@@ -11,6 +11,7 @@ go vet ./... && go test -race ./...
 ```
 
 - The core uses only the standard library.
+- A new provider needs links to its official docs for the signature, event type, key and resends. Leave out anything the docs don't confirm, or say so in the doc comment. Provider code goes in `providers`, never in the core.
 - Nothing may log secrets, signatures, payloads, or the text of errors from the user's code.
 - Changes to verification need a test with a signature made outside this library, for example with `openssl`.
 - Go snippets in the README and guides are checked against compiled code. If a test says they differ, update both.

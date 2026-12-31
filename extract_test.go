@@ -135,3 +135,10 @@ func FuzzFromJSON(f *testing.F) {
 		}
 	})
 }
+
+func TestBodyHash(t *testing.T) {
+	const want = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" // sha256sum of "hello".
+	if got, err := extract(BodyHash(), Request{Body: []byte("hello")}); got != want || err != nil {
+		t.Errorf("got %q, %v", got, err)
+	}
+}

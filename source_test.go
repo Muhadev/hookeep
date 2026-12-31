@@ -202,14 +202,29 @@ func TestConfigErrors(t *testing.T) {
 		"negative tolerance": func(c *SourceConfig) {
 			c.Verifier = TimestampedHMAC{Header: "X-Sig", Algorithm: SHA256, Secrets: secrets, Tolerance: -1}
 		},
-		"shared secret, empty": func(c *SourceConfig) { c.Verifier = SharedSecret{} },
-		"no type":              func(c *SourceConfig) { c.Type = nil },
-		"no key":               func(c *SourceConfig) { c.Key = nil },
-		"nil extractor func":   func(c *SourceConfig) { c.Key = ExtractorFunc(nil) },
-		"no JSON path":         func(c *SourceConfig) { c.Key = FromJSON() },
-		"no header name":       func(c *SourceConfig) { c.Key = FromHeader("") },
-		"empty join":           func(c *SourceConfig) { c.Key = Join() },
-		"join with nil":        func(c *SourceConfig) { c.Key = Join(FromJSON("id"), nil) },
+		"timestamp without header": func(c *SourceConfig) {
+			hmac := hmac
+			hmac.Timestamp = Timestamp{Format: "{timestamp}"}
+			c.Verifier = hmac
+		},
+		// The timestamp would be checked but not signed.
+		"timestamp not signed": func(c *SourceConfig) { hmac := hmac; hmac.Timestamp = Timestamp{Header: "X-Time"}; c.Verifier = hmac },
+		"timestamp tolerance": func(c *SourceConfig) {
+			hmac := hmac
+			hmac.Timestamp = Timestamp{Header: "X-Time", Format: "{timestamp}", Tolerance: -1}
+			c.Verifier = hmac
+		},
+		"standard webhooks, empty": func(c *SourceConfig) { c.Verifier = StandardWebhooks{} },
+		"ed25519, no keys":         func(c *SourceConfig) { c.Verifier = Ed25519{Header: "X-Sig"} },
+		"ed25519, bad key":         func(c *SourceConfig) { c.Verifier = Ed25519{Header: "X-Sig", PublicKeys: []string{"abcd"}} },
+		"shared secret, empty":     func(c *SourceConfig) { c.Verifier = SharedSecret{} },
+		"no type":                  func(c *SourceConfig) { c.Type = nil },
+		"no key":                   func(c *SourceConfig) { c.Key = nil },
+		"nil extractor func":       func(c *SourceConfig) { c.Key = ExtractorFunc(nil) },
+		"no JSON path":             func(c *SourceConfig) { c.Key = FromJSON() },
+		"no header name":           func(c *SourceConfig) { c.Key = FromHeader("") },
+		"empty join":               func(c *SourceConfig) { c.Key = Join() },
+		"join with nil":            func(c *SourceConfig) { c.Key = Join(FromJSON("id"), nil) },
 	}
 	keeper, err := New(Config{})
 	if err != nil {
@@ -285,5 +300,79 @@ func TestCustomErrorTextIsNotLogged(t *testing.T) {
 				t.Errorf("want a log without the error's text, got:\n%s", out)
 			}
 		})
+	}
+}
+
+func TestSetup(t *testing.T) {
+	setup := Setup{
+		Get: func(_ context.Context, r Request) (Reply, error) {
+			switch r.URL.Query().Get("token") {
+			case "good":
+				return Reply{Body: []byte("hello")}, nil
+			case "panic":
+				panic(marker)
+			}
+			return Reply{Body: []byte(marker)}, errors.New(marker)
+		},
+		Post: func(_ context.Context, r Request) (Reply, bool, error) {
+			switch string(r.Body) {
+			case "setup":
+				return Reply{}, true, nil
+			case "broken":
+				return Reply{Body: []byte(marker)}, false, errors.New(marker)
+			}
+			return Reply{}, false, nil
+		},
+	}
+	tests := []struct {
+		name, method, target, secret, body string
+		status                             int
+		steps, reply                       string
+	}{
+		{name: "GET", method: "GET", target: "/?token=good", status: 200, reply: "hello"},
+		{name: "GET refused", method: "GET", target: "/?token=bad", status: 401},
+		{name: "GET panics", method: "GET", target: "/?token=panic", status: 500},
+		{name: "HEAD", method: "HEAD", target: "/?token=good", status: 405},
+		{name: "POST", method: "POST", secret: "s3cret", body: "setup", status: 204, steps: "verify"},
+		{name: "POST not verified", method: "POST", secret: "wrong", body: "setup", status: 401, steps: "verify"},
+		{name: "POST fails", method: "POST", secret: "s3cret", body: "broken", status: 400, steps: "verify"},
+		{name: "ordinary event", method: "POST", secret: "s3cret", body: goodBody, status: 200, steps: "verify type key handle"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := newTestSource(t, Config{}, func(context.Context, Event) error { return nil })
+			ts.config.Setup = setup
+			if tt.target == "" {
+				tt.target = "/"
+			}
+			r := httptest.NewRequest(tt.method, tt.target, strings.NewReader(tt.body))
+			r.Header.Set("X-Secret", tt.secret)
+			w := httptest.NewRecorder()
+			ts.ServeHTTP(w, r)
+			if w.Code != tt.status || strings.Join(ts.steps, " ") != tt.steps {
+				t.Errorf("status = %d, steps = %q, want %d, %q", w.Code, ts.steps, tt.status, tt.steps)
+			}
+			if tt.reply != "" && w.Body.String() != tt.reply {
+				t.Errorf("reply = %q, want %q", w.Body, tt.reply)
+			}
+			if allow := w.Header().Get("Allow"); tt.status == 405 && allow != "GET, POST" {
+				t.Errorf("Allow = %q", allow)
+			}
+			if out := ts.logs.String() + w.Body.String(); strings.Contains(out, marker) || strings.Contains(out, "s3cret") {
+				t.Errorf("a secret, payload or error leaked:\n%s", out)
+			}
+			if len(ts.keeper.slots) != 0 {
+				t.Error("the request kept its place in the concurrency limit")
+			}
+		})
+	}
+}
+
+func TestSetupCountsTowardsLimit(t *testing.T) {
+	ts := newTestSource(t, Config{MaxConcurrent: 1}, func(context.Context, Event) error { return nil })
+	ts.config.Setup.Get = func(context.Context, Request) (Reply, error) { return Reply{}, nil }
+	ts.keeper.slots <- struct{}{}
+	if w := send(ts, "GET", "", nil); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", w.Code)
 	}
 }

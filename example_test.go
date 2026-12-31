@@ -10,11 +10,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/muhadev/hookeep"
@@ -60,81 +58,48 @@ func ExampleJoin() {
 	_ = key
 }
 
-// standardWebhooks verifies the scheme described at standardwebhooks.com.
-func standardWebhooks(secret string) (hookeep.Verifier, error) {
-	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
-	if err != nil || len(key) == 0 {
-		return nil, errors.New("webhook secret is missing or not valid")
-	}
+// signedAddress verifies a signature of the webhook's full address and the body.
+func signedAddress(address, secret string) hookeep.Verifier {
 	return hookeep.VerifierFunc(func(_ context.Context, r hookeep.Request) error {
-		id, timestamp := r.Header.Get("webhook-id"), r.Header.Get("webhook-timestamp")
-		seconds, err := strconv.ParseInt(timestamp, 10, 64)
-		if err != nil || time.Since(time.Unix(seconds, 0)).Abs() > 5*time.Minute {
-			return errors.New("bad timestamp")
+		if secret == "" {
+			return errors.New("no secret")
 		}
-		mac := hmac.New(sha256.New, key)
-		mac.Write([]byte(id + "." + timestamp + "."))
+		got, err := base64.StdEncoding.DecodeString(r.Header.Get("X-Acme-Signature"))
+		if err != nil {
+			return errors.New("signature is not valid base64")
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(address))
 		mac.Write(r.Body)
-		want := mac.Sum(nil)
-		for signature := range strings.FieldsSeq(r.Header.Get("webhook-signature")) {
-			encoded, ok := strings.CutPrefix(signature, "v1,")
-			if !ok {
-				continue
-			}
-			got, err := base64.StdEncoding.DecodeString(encoded)
-			if err == nil && hmac.Equal(got, want) {
-				return nil
-			}
+		if !hmac.Equal(got, mac.Sum(nil)) {
+			return errors.New("signature doesn't match")
 		}
-		return errors.New("no matching signature")
-	}), nil
+		return nil
+	})
 }
 
 // Write a function for providers that sign in another way.
 func ExampleVerifierFunc() {
-	verifier, err := standardWebhooks(os.Getenv("WEBHOOK_SECRET"))
-	if err != nil {
-		log.Fatal(err)
-	}
+	verifier := signedAddress("https://example.com/webhooks/acme", os.Getenv("ACME_WEBHOOK_SECRET"))
 	_ = verifier
 }
 
-// The values are a widely published example from Standard Webhooks libraries.
-func TestStandardWebhooksExample(t *testing.T) {
-	const secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
-	request := func(change func(http.Header)) hookeep.Request {
-		h := http.Header{}
-		h.Set("webhook-id", "msg_p5jXN8AQM9LWM0D4loKWxJek")
-		h.Set("webhook-timestamp", "1614265330")
-		h.Set("webhook-signature", "v1a,ignored v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=")
-		change(h)
-		return hookeep.Request{Header: h, Body: []byte(`{"test": 2432232314}`)}
+// The signature comes from the openssl command.
+func TestSignedAddress(t *testing.T) {
+	const address = "https://example.com/webhooks/acme"
+	r := hookeep.Request{Header: http.Header{}, Body: []byte(`{"id":1}`)}
+	r.Header.Set("X-Acme-Signature", "8tB7WqP3QijqBWwYdIfDyGEX+/rQH4mH+bzbD5+zbcM=")
+	if err := signedAddress(address, "secret").Verify(t.Context(), r); err != nil {
+		t.Errorf("valid request: %v", err)
 	}
-	synctest.Test(t, func(t *testing.T) {
-		time.Sleep(time.Until(time.Unix(1614265330, 0)))
-		verifier, err := standardWebhooks(secret)
-		if err != nil {
-			t.Fatal(err)
+	for name, v := range map[string]hookeep.Verifier{
+		"other address": signedAddress(address+"2", "secret"),
+		"wrong secret":  signedAddress(address, "other"),
+		"no secret":     signedAddress(address, ""),
+	} {
+		if v.Verify(t.Context(), r) == nil {
+			t.Errorf("accepted a request with: %s", name)
 		}
-		if err := verifier.Verify(t.Context(), request(func(http.Header) {})); err != nil {
-			t.Errorf("valid request: %v", err)
-		}
-		for name, change := range map[string]func(http.Header){
-			"other ID":     func(h http.Header) { h.Set("webhook-id", "msg_other") },
-			"other time":   func(h http.Header) { h.Set("webhook-timestamp", "1614265331") },
-			"no signature": func(h http.Header) { h.Del("webhook-signature") },
-		} {
-			if verifier.Verify(t.Context(), request(change)) == nil {
-				t.Errorf("accepted a request with: %s", name)
-			}
-		}
-		time.Sleep(5*time.Minute + time.Second)
-		if verifier.Verify(t.Context(), request(func(http.Header) {})) == nil {
-			t.Error("accepted an old request")
-		}
-	})
-	if _, err := standardWebhooks(""); err == nil {
-		t.Error("accepted an empty secret")
 	}
 }
 
@@ -154,6 +119,21 @@ func serve(server *http.Server) error {
 	timeout, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return server.Shutdown(timeout)
+}
+
+// Answer a provider that checks your URL with a GET request.
+func ExampleSetup() {
+	setup := hookeep.Setup{
+		Get: func(_ context.Context, r hookeep.Request) (hookeep.Reply, error) {
+			query := r.URL.Query()
+			token := os.Getenv("ACME_VERIFY_TOKEN")
+			if token == "" || !hmac.Equal([]byte(query.Get("token")), []byte(token)) {
+				return hookeep.Reply{}, errors.New("wrong token")
+			}
+			return hookeep.Reply{Body: []byte(query.Get("challenge"))}, nil
+		},
+	}
+	_ = setup
 }
 
 // Stop the server gently, so that running handlers can finish.

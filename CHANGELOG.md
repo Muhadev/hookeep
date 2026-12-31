@@ -4,6 +4,14 @@ Notable changes to hookeep. Versions follow [Semantic Versioning](https://semver
 
 ## Unreleased
 
+### Added
+
+- `providers` package with ready-made configurations for Stripe, Paystack, Flutterwave, GitHub, Shopify, Slack, Zoom, Meta, Discord, Svix and Standard Webhooks. They follow the providers' docs, but haven't been tried against real webhooks.
+- `SourceConfig.Setup` answers the requests some providers send to check your URL.
+- `StandardWebhooks` and `Ed25519` verifiers.
+- `HMAC.Timestamp`, for signatures that cover a timestamp from another header.
+- `BodyHash`, a key for events that have no ID.
+
 ## v0.1.0-alpha.1 - 2026-12-30
 
 The first version to try. Not for production yet: the examples haven't been tried against real webhooks, and nobody but the author has reviewed the security. The API may change.

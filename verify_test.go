@@ -189,3 +189,138 @@ func FuzzTimestampedHMAC(f *testing.F) {
 		}
 	})
 }
+
+// Values from Slack's documentation on verifying requests.
+func TestHMACWithTimestampHeader(t *testing.T) {
+	const body = "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V" +
+		"&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=" +
+		"&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN" +
+		"&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c"
+	v := HMAC{Header: "X-Sig", Prefix: "v0=", Algorithm: SHA256, Encoding: Hex,
+		Secrets:   NewSecrets("8f742231b10e8888abcd99yyyzzz85a5"),
+		Timestamp: Timestamp{Header: "X-Time", Format: "v0:{timestamp}:"}}
+	tests := []struct {
+		name  string
+		times []string
+		after time.Duration
+		ok    bool
+	}{
+		{"valid", []string{"1531420618"}, 0, true},
+		{"5 minutes old", []string{"1531420618"}, 5 * time.Minute, true},
+		{"too old", []string{"1531420618"}, 5*time.Minute + time.Second, false},
+		{"too far ahead", []string{"1531420618"}, -5*time.Minute - time.Second, false},
+		{"changed", []string{"1531420619"}, 0, false},
+		{"missing", nil, 0, false},
+		{"repeated", []string{"1531420618", "1531420618"}, 0, false},
+		{"not a number", []string{"now"}, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(time.Until(time.Unix(1531420618, 0).Add(tt.after)))
+				r := requestWith("X-Sig", "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503", body)
+				r.Header["X-Time"] = tt.times
+				if err := v.Verify(t.Context(), r); (err == nil) != tt.ok {
+					t.Errorf("err = %v, want ok = %v", err, tt.ok)
+				}
+			})
+		})
+	}
+}
+
+// A widely published example from Standard Webhooks libraries.
+const (
+	standardSecret    = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+	standardSignature = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+	standardBody      = `{"test": 2432232314}`
+	standardSignedAt  = 1614265330
+)
+
+func standardRequest(signature string) Request {
+	r := requestWith("webhook-signature", signature, standardBody)
+	r.Header.Set("webhook-id", "msg_p5jXN8AQM9LWM0D4loKWxJek")
+	r.Header.Set("webhook-timestamp", "1614265330")
+	return r
+}
+
+func TestStandardWebhooks(t *testing.T) {
+	good := StandardWebhooks{Secrets: NewSecrets(standardSecret)}
+	other := "v1," + strings.Repeat("A", 43) + "="
+	tests := []struct {
+		name      string
+		verifier  StandardWebhooks
+		signature string
+		after     time.Duration
+		change    func(*Request)
+		ok        bool
+	}{
+		{name: "valid", verifier: good, signature: standardSignature, ok: true},
+		{name: "secret without whsec_", verifier: StandardWebhooks{Secrets: NewSecrets(standardSecret[6:])}, signature: standardSignature, ok: true},
+		{name: "old secret", verifier: StandardWebhooks{Secrets: NewSecrets("whsec_bmV3", standardSecret)}, signature: standardSignature, ok: true},
+		{name: "several signatures", verifier: good, signature: other + " v1a,ignored " + standardSignature, ok: true},
+
+		{name: "wrong secret", verifier: StandardWebhooks{Secrets: NewSecrets("whsec_bmV3")}, signature: standardSignature},
+		{name: "too old", verifier: good, signature: standardSignature, after: 5*time.Minute + time.Second},
+		{name: "only another version", verifier: good, signature: "v1a" + standardSignature[2:]},
+		{name: "not base64", verifier: good, signature: "v1,!"},
+		{name: "too many signatures", verifier: good, signature: strings.Repeat(other+" ", 10) + standardSignature},
+		{name: "header too long", verifier: good, signature: standardSignature + strings.Repeat(" x", 3000)},
+		{name: "changed ID", verifier: good, signature: standardSignature, change: func(r *Request) { r.Header.Set("webhook-id", "msg_2") }},
+		{name: "no ID", verifier: good, signature: standardSignature, change: func(r *Request) { r.Header.Del("webhook-id") }},
+		{name: "changed body", verifier: good, signature: standardSignature, change: func(r *Request) { r.Body = []byte(`{}`) }},
+		{name: "zero value", signature: standardSignature},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(time.Until(time.Unix(standardSignedAt, 0).Add(tt.after)))
+				r := standardRequest(tt.signature)
+				if tt.change != nil {
+					tt.change(&r)
+				}
+				if err := tt.verifier.Verify(t.Context(), r); (err == nil) != tt.ok {
+					t.Errorf("err = %v, want ok = %v", err, tt.ok)
+				}
+			})
+		})
+	}
+}
+
+// RFC 8032, section 7.1, test 3.
+func TestEd25519(t *testing.T) {
+	const key = "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"
+	const signature = "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac" +
+		"18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"
+	v := Ed25519{Header: "X-Sig", PublicKeys: []string{discardKey, key}}
+	if err := v.Verify(t.Context(), requestWith("X-Sig", signature, "\xaf\x82")); err != nil {
+		t.Errorf("valid request: %v", err)
+	}
+	for name, r := range map[string]Request{
+		"changed body":    requestWith("X-Sig", signature, "\xaf\x83"),
+		"short signature": requestWith("X-Sig", signature[:126], "\xaf\x82"),
+		"not hex":         requestWith("X-Sig", "zz", "\xaf\x82"),
+		"no signature":    {Body: []byte("\xaf\x82")},
+	} {
+		if v.Verify(t.Context(), r) == nil {
+			t.Errorf("accepted a request with: %s", name)
+		}
+	}
+	if (Ed25519{Header: "X-Sig"}).Verify(t.Context(), requestWith("X-Sig", signature, "\xaf\x82")) == nil {
+		t.Error("a verifier with no keys accepted a request")
+	}
+}
+
+// Another valid public key, from RFC 8032, section 7.1, test 1.
+const discardKey = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+
+func FuzzStandardWebhooks(f *testing.F) {
+	f.Add(standardSignature)
+	f.Add("v1, v1,= ,v1")
+	f.Fuzz(func(t *testing.T, value string) {
+		v := StandardWebhooks{Secrets: NewSecrets(standardSecret), Tolerance: 1 << 62}
+		err := v.Verify(t.Context(), standardRequest(value))
+		if err == nil && !strings.Contains(strings.NewReplacer("\r", "", "\n", "").Replace(value), standardSignature) {
+			t.Errorf("accepted %q", value)
+		}
+	})
+}

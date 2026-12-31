@@ -1,6 +1,8 @@
 // Package hookeep receives, verifies and processes webhooks from any provider,
 // inside your own app.
 //
+// The providers package has ready-made configurations for common providers.
+//
 // Create a [Keeper] with [New], add a [Source] for each provider, register a
 // handler for each event type, and mount the source as an [net/http.Handler].
 //

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/muhadev/hookeep"
+	"github.com/muhadev/hookeep/providers"
 )
 
 func main() {
@@ -34,16 +35,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	stripe, err := keeper.Source(hookeep.SourceConfig{
-		Name: "stripe",
-		Verifier: hookeep.TimestampedHMAC{
-			Header:    "Stripe-Signature",
-			Algorithm: hookeep.SHA256,
-			Secrets:   hookeep.NewSecrets(os.Getenv("STRIPE_WEBHOOK_SECRET")),
-		},
-		Type: hookeep.FromJSON("type"),
-		Key:  hookeep.FromJSON("id"),
-	})
+	stripe, err := keeper.Source(providers.Stripe(os.Getenv("STRIPE_WEBHOOK_SECRET")))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -94,24 +86,23 @@ Install it with `go get github.com/muhadev/hookeep`.
 
 ## Providers
 
-To support another provider, add another source with its own verifier, type and key.
-
-| Provider sends | Use |
-|---|---|
-| A signature of the body | `hookeep.HMAC` |
-| A signature of a timestamp and the body, as `t=...,v1=...` | `hookeep.TimestampedHMAC` |
-| The secret itself | `hookeep.SharedSecret`, which is weaker: read its docs first |
-| Something else | `hookeep.VerifierFunc` with your own function |
-
-Ready-made examples:
-
-| Provider | Example | Notes |
+| Provider | Use | Notes |
 |---|---|---|
-| Stripe | [examples/quickstart](examples/quickstart/main.go) | |
-| Paystack | [examples/paystack](examples/paystack/main.go) | Current and deprecated signatures |
-| Flutterwave | [examples/flutterwave](examples/flutterwave/main.go) | v4 and v3 APIs |
+| Stripe | `providers.Stripe` | |
+| Paystack | `providers.Paystack` | `PaystackDeprecated` for the older signature. [Example](examples/paystack/main.go) |
+| Flutterwave | `providers.Flutterwave` | `FlutterwaveV3` for the v3 API. [Example](examples/flutterwave/main.go) |
+| GitHub | `providers.GitHub` | |
+| Shopify | `providers.Shopify` | |
+| Slack | `providers.Slack` | Events API. Answers the URL check |
+| Zoom | `providers.Zoom` | Answers the URL check |
+| WhatsApp, Messenger, Instagram | `providers.Meta` | Answers the URL check |
+| Discord | `providers.Discord` | Webhook events. Answers the URL check |
+| Clerk, Resend and others that use Svix | `providers.Svix` | |
+| Any that follow [Standard Webhooks](https://www.standardwebhooks.com) | `providers.StandardWebhooks` | |
 
-These follow each provider's docs but have not been tried against real webhooks yet.
+These follow each provider's docs but **have not been tried against real webhooks yet**. If you try one, please [tell us](https://github.com/Muhadev/hookeep/issues) how it went.
+
+For any other provider, describe how it signs webhooks and where the type and key are. See [Adding a provider](docs/adding-a-provider.md).
 
 If events have no unique ID, build a key from several fields: `hookeep.Join(hookeep.FromJSON("event"), hookeep.FromJSON("data", "id"))`.
 
@@ -161,7 +152,8 @@ func TestStripe(t *testing.T) {
 | Handler returns a `hookeep.Permanent` error | 200, so the provider stops resending |
 | Type or key can't be read | 400 |
 | Signature is wrong or missing | 401 |
-| Method isn't POST | 405 |
+| Setup request, for providers that send them | The reply the provider expects |
+| Method isn't POST, or GET for a provider that uses it for setup | 405 |
 | Body is too large | 413 |
 | Handler returns any other error, or panics | 500, so the provider resends |
 | Too many requests at once | 503, so the provider resends |
@@ -171,10 +163,10 @@ func TestStripe(t *testing.T) {
 - Signatures are checked against the raw body before anything is parsed, routed or saved.
 - A missing verifier or empty secret stops your app at startup.
 - hookeep never logs secrets, signatures, payloads or the text of handler errors. Log what you need inside your handler.
-- An attacker who captures a request can send it to you again: within 5 minutes if the signature has a timestamp, at any time if it doesn't. The unique constraint above stops it from being saved twice.
+- An attacker who captures a request can send it to you again: within 5 minutes for most signatures with a timestamp (90 for Zoom), at any time for those without. The unique constraint above stops it from being saved twice.
 - Slow or stalled clients can't block real webhooks. Set `ReadTimeout` on your server, as in the example, to disconnect them.
 - A source accepts several secrets at once, so you can replace one without downtime.
-- The core uses only the standard library.
+- hookeep uses only the standard library.
 
 See [docs/security.md](docs/security.md) for the threats covered, the tests behind each claim and what your app must do. [docs/benchmarks.md](docs/benchmarks.md) has performance numbers.
 

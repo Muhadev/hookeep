@@ -78,7 +78,7 @@ func New(config Config) (*Keeper, error) {
 }
 
 // SourceConfig describes how to read webhooks from one provider. Every field
-// is required.
+// is required except Setup. The providers package has ready-made ones.
 type SourceConfig struct {
 	// Name identifies the source, for example "stripe". Event keys are unique
 	// within a source, so don't change the name once you have saved events.
@@ -95,6 +95,36 @@ type SourceConfig struct {
 	// signature: an attacker can change an unsigned header on a captured
 	// request to make it look like a new event.
 	Key Extractor
+
+	// Setup answers the requests that some providers send to check that the
+	// URL is yours. Leave it out if the provider doesn't.
+	Setup Setup
+}
+
+// Setup answers a provider's setup requests, which need a particular reply and
+// are not events.
+type Setup struct {
+	// Get answers GET requests, which get a 405 response without it. An error
+	// gets a 401 response.
+	//
+	// Providers don't sign these requests, so ANYONE can send one. Check the
+	// token if the provider sends one, and never use a secret to compute the
+	// reply: that would let strangers use your app to sign text for them.
+	Get func(ctx context.Context, r Request) (Reply, error)
+
+	// Post answers setup requests that arrive like events. It is called after
+	// the request has been verified. It returns false for ordinary events, and
+	// an error gets a 400 response.
+	Post func(ctx context.Context, r Request) (Reply, bool, error)
+}
+
+// Reply is the response to a setup request. The status is 200, or 204 if there
+// is no body.
+type Reply struct {
+	// ContentType is the type of the body. The default is plain text.
+	ContentType string
+
+	Body []byte
 }
 
 // Source adds a provider. It returns an error if a field is missing, a secret

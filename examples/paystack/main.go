@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/muhadev/hookeep"
+	"github.com/muhadev/hookeep/providers"
 )
 
 func main() {
@@ -17,8 +18,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	paystack, err := keeper.Source(paystackConfig(
-		os.Getenv("PAYSTACK_SIGNING_SECRET"), os.Getenv("PAYSTACK_SECRET_KEY")))
+
+	// Use the current signature if there is a signing secret, and otherwise the
+	// deprecated one. Never accept both, because an attacker could then choose
+	// the weaker one.
+	config := providers.Paystack(os.Getenv("PAYSTACK_SIGNING_SECRET"))
+	if os.Getenv("PAYSTACK_SIGNING_SECRET") == "" {
+		config = providers.PaystackDeprecated(os.Getenv("PAYSTACK_SECRET_KEY"))
+	}
+	paystack, err := keeper.Source(config)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -33,38 +41,6 @@ func main() {
 		ReadTimeout:       10 * time.Second,
 	}
 	log.Fatal(server.ListenAndServe())
-}
-
-// paystackConfig uses the current signature if there is a signing secret
-// (whsec_...), and otherwise the deprecated one, which is keyed with the
-// account's API secret key and has no timestamp.
-//
-// To move to the current signature, create a signing secret in the Paystack
-// dashboard, wait until webhooks carry the Paystack-Signature header, then set
-// PAYSTACK_SIGNING_SECRET. It never accepts both, because an attacker could
-// then choose the weaker one.
-func paystackConfig(signingSecret, secretKey string) hookeep.SourceConfig {
-	var verifier hookeep.Verifier = hookeep.TimestampedHMAC{
-		Header:    "Paystack-Signature",
-		Algorithm: hookeep.SHA512,
-		Secrets:   hookeep.NewSecrets(signingSecret),
-	}
-	if signingSecret == "" {
-		verifier = hookeep.HMAC{
-			Header:    "X-Paystack-Signature",
-			Algorithm: hookeep.SHA512,
-			Encoding:  hookeep.Hex,
-			Secrets:   hookeep.NewSecrets(secretKey),
-		}
-	}
-	return hookeep.SourceConfig{
-		Name:     "paystack",
-		Verifier: verifier,
-		Type:     hookeep.FromJSON("event"),
-		// Paystack documents no event ID, so combine the type with the ID of
-		// the charge. Check that this suits every other event you handle.
-		Key: hookeep.Join(hookeep.FromJSON("event"), hookeep.FromJSON("data", "id")),
-	}
 }
 
 // chargeSucceeded may run more than once for the same event. In a real app,

@@ -1,7 +1,6 @@
 package hookeep
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +13,14 @@ import (
 	"slices"
 	"sync"
 	"time"
+)
+
+const (
+	// Bodies up to this size are read without taking a slot.
+	smallBodyBytes = 32 << 10
+	// Above this size, only maxHuge bodies are read at once.
+	hugeBodyBytes = 1 << 20
+	maxHuge       = 4
 )
 
 // Source receives webhooks from one provider. It is an [http.Handler].
@@ -98,23 +105,6 @@ func (s *Source) observe(ctx context.Context, result Result) {
 		}
 	}()
 	s.keeper.observe(ctx, result)
-}
-
-// write sends the reply, or an empty 200 if r is nil, and returns the status.
-func (r *Reply) write(w http.ResponseWriter) int {
-	if r == nil {
-		w.WriteHeader(http.StatusOK)
-		return http.StatusOK
-	}
-	if len(r.Body) == 0 {
-		w.WriteHeader(http.StatusNoContent)
-		return http.StatusNoContent
-	}
-	// Replies can echo request text, so don't let browsers treat it as HTML.
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Type", cmp.Or(r.ContentType, "text/plain; charset=utf-8"))
-	_, _ = w.Write(r.Body)
-	return http.StatusOK
 }
 
 // receive handles a request. Nothing may use the body before it is verified.

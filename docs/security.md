@@ -7,7 +7,7 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 | Threat | Protection | Evidence |
 |---|---|---|
 | Forged event | The signature is checked against the raw body before anything uses it | `TestHMAC`, `TestTimestampedHMAC`, `TestHMACRejectsEveryChangedByte`, `TestStandardWebhooks`, `TestEd25519`, `TestProviders`, `FuzzTimestampedHMAC`, `FuzzStandardWebhooks`; `TestResponses` checks the order of steps |
-| Guessing a secret from response times | Signatures and secrets are compared with `hmac.Equal` | By code review: `matchHMAC` and `SharedSecret.Verify` in [verify.go](../verify.go) |
+| Guessing a secret from response times | Signatures and secrets are compared with `hmac.Equal` | By code review: `matchHMAC` in [hmac.go](../hmac.go) and `matchSecret` in [sharedsecret.go](../sharedsecret.go) |
 | Choosing a weaker signature | Only the configured algorithm and `v1` entries are accepted | `TestHMAC`, `TestTimestampedHMAC` |
 | Missing or empty secret | An error at startup. So is a secret with a stray space or newline. Verifiers also reject every request without a secret | `TestConfigErrors`, `TestHMAC`, `TestSharedSecret`, `TestMissingSecrets` |
 | Setup requests used to get text signed with your secret, or to show a page from your domain | Signed setup requests are answered only after the signature is checked. GET requests must carry your token. Replies are sent as plain text or JSON, and browsers are told not to guess another type | `TestSetup`, `TestSetupRequests` |

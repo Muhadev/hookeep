@@ -20,8 +20,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/muhadev/hookeep"
+	"github.com/muhadev/hookeep/internal/testsign"
 )
 
 // Stripe receives Stripe webhooks. The secret is the endpoint's signing secret,
@@ -198,9 +200,14 @@ const MpesaExpressResult = "stkCallback"
 // The type and key come from headers that GitHub doesn't sign, so someone who
 // captured a request could change them. Make handlers safe to repeat, and don't
 // rely on the type alone for anything sensitive.
+//
+// GITHUB DOESN'T RESEND FAILED WEBHOOKS by itself. You have 3 days to resend
+// them by hand or through its API. Webhooks of up to 25 MB, GitHub's own limit,
+// are accepted.
 func GitHub(secret string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
-		Name: "github",
+		Name:         "github",
+		MaxBodyBytes: 25 << 20,
 		Verifier: hookeep.HMAC{
 			Header:    "X-Hub-Signature-256",
 			Prefix:    "sha256=",
@@ -218,6 +225,10 @@ func GitHub(secret string, others ...string) hookeep.SourceConfig {
 //
 // The type and key come from headers that the signature doesn't cover. See
 // [GitHub] for what that means.
+//
+// The shop that sent the event is in Event.Header, as
+// event.Header.Get("X-Shopify-Shop-Domain"). Save it with the event if your app
+// serves several shops. It isn't signed either, so check that you know the shop.
 func Shopify(clientSecret string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "shopify",
@@ -227,7 +238,8 @@ func Shopify(clientSecret string, others ...string) hookeep.SourceConfig {
 			Encoding:  hookeep.Base64,
 			Secrets:   hookeep.NewSecrets(clientSecret, others...),
 		},
-		Type: hookeep.FromHeader("X-Shopify-Topic"),
+		Type:        hookeep.FromHeader("X-Shopify-Topic"),
+		KeepHeaders: []string{"X-Shopify-Shop-Domain"},
 		// X-Shopify-Event-Id is shared by separate deliveries, so it isn't a key.
 		Key: hookeep.FromHeader("X-Shopify-Webhook-Id"),
 	}
@@ -321,19 +333,18 @@ func Zoom(secretToken string) hookeep.SourceConfig {
 // use each update's own ID, such as the message ID, to avoid repeating work.
 // The signature has no timestamp.
 func Meta(appSecret, verifyToken string) hookeep.SourceConfig {
-	secrets := hookeep.NewSecrets(appSecret)
-	if verifyToken == "" {
-		// Reported as a missing secret when the source is added.
-		secrets = hookeep.NewSecrets("")
-	}
 	return hookeep.SourceConfig{
-		Name: "meta",
-		Verifier: hookeep.HMAC{
-			Header:    "X-Hub-Signature-256",
-			Prefix:    "sha256=",
-			Algorithm: hookeep.SHA256,
-			Encoding:  hookeep.Hex,
-			Secrets:   secrets,
+		Name:         "meta",
+		MaxBodyBytes: 3 << 20, // WhatsApp's documented limit is 3 MB.
+		Verifier: metaVerifier{
+			HMAC: hookeep.HMAC{
+				Header:    "X-Hub-Signature-256",
+				Prefix:    "sha256=",
+				Algorithm: hookeep.SHA256,
+				Encoding:  hookeep.Hex,
+				Secrets:   hookeep.NewSecrets(appSecret),
+			},
+			verifyToken: hookeep.NewSecrets(verifyToken),
 		},
 		Type: hookeep.FromJSON("object"),
 		Key:  hookeep.BodyHash(),
@@ -348,6 +359,26 @@ func Meta(appSecret, verifyToken string) hookeep.SourceConfig {
 		}},
 	}
 }
+
+// metaVerifier also checks at startup that the verify token is set.
+type metaVerifier struct {
+	hookeep.HMAC
+	verifyToken hookeep.Secrets
+}
+
+// Validate implements [hookeep.Validator].
+func (v metaVerifier) Validate() error {
+	if err := v.HMAC.Validate(); err != nil {
+		return fmt.Errorf("app secret: %w", err)
+	}
+	if err := v.verifyToken.Validate(); err != nil {
+		return fmt.Errorf("verify token: %w", err)
+	}
+	return nil
+}
+
+// SignTest implements [testsign.Signer].
+func (v metaVerifier) SignTest(r *testsign.Request) error { return testsign.Core(v.HMAC, r) }
 
 // Discord receives Discord's webhook events, and answers its URL check. The
 // public key is on the app's General Information page. The event type is the

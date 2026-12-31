@@ -34,13 +34,14 @@ config := hookeep.SourceConfig{
 }
 ```
 
-For other schemes, write a function. This one is for a provider that signs the full address of your webhook followed by the body:
+For other schemes, write your own verifier. This one is for a provider that signs the full address of your webhook followed by the body:
 
 ```go
 func signedAddress(address, secret string) hookeep.Verifier {
-	return hookeep.VerifierFunc(func(_ context.Context, r hookeep.Request) error {
-		if secret == "" {
-			return errors.New("no secret")
+	secrets := hookeep.NewSecrets(secret)
+	verify := func(_ context.Context, r hookeep.Request) error {
+		if err := secrets.Validate(); err != nil {
+			return err
 		}
 		got, err := base64.StdEncoding.DecodeString(r.Header.Get("X-Acme-Signature"))
 		if err != nil {
@@ -53,14 +54,23 @@ func signedAddress(address, secret string) hookeep.Verifier {
 			return errors.New("signature doesn't match")
 		}
 		return nil
-	})
+	}
+	return acmeVerifier{verify, secrets}
 }
+
+type acmeVerifier struct {
+	hookeep.VerifierFunc
+	secrets hookeep.Secrets
+}
+
+// Validate stops the app at startup if the secret is missing.
+func (v acmeVerifier) Validate() error { return v.secrets.Validate() }
 ```
 
 In your own verifier, always:
 
 - Compare signatures with `hmac.Equal`, never with `==`.
-- Reject requests if the secret is empty.
+- Reject requests if the secret is empty, and add a `Validate` method so that the app doesn't start without it.
 - Check the timestamp, if there is one.
 
 ## 2. The event type
@@ -115,6 +125,12 @@ setup := hookeep.Setup{
 }
 ```
 
-## 5. Test it
+## 5. Large webhooks and useful headers
+
+The body limit protects your server's memory, because a body must be read before its signature can be checked. If the provider's docs say it sends webhooks over 1 MiB, set `MaxBodyBytes` on the source to their maximum.
+
+If your handler needs something that is only in a header, name it in `KeepHeaders` and read it from `event.Header`. Headers usually aren't signed, so don't rely on them for anything sensitive, and never list one that holds a secret.
+
+## 6. Test it
 
 Record a few webhooks from the provider's test mode, and check them with `hookeeptest.Check`, as shown in the [README](../README.md#testing). Include two events of the same type and, if you can, a resent one.

@@ -294,6 +294,73 @@ func TestPrintingHidesSecrets(t *testing.T) {
 	}
 }
 
+func TestMetaSaysWhatIsMissing(t *testing.T) {
+	keeper, err := hookeep.New(hookeep.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, config := range map[string]hookeep.SourceConfig{
+		"app secret": Meta("", "token"), "verify token": Meta("secret", "token\n"),
+	} {
+		if _, err := keeper.Source(config); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want it to name the %s", err, want)
+		}
+	}
+}
+
+func TestShopifyShop(t *testing.T) {
+	config := Shopify("secret")
+	keeper, err := hookeep.New(hookeep.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := keeper.Source(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shop string
+	source.Handle("orders/create", func(_ context.Context, e hookeep.Event) error {
+		shop = e.Header.Get("X-Shopify-Shop-Domain")
+		return nil
+	})
+	r := hookeeptest.NewRequest(t, config, "/", `{}`)
+	r.Header.Set("X-Shopify-Topic", "orders/create")
+	r.Header.Set("X-Shopify-Webhook-Id", "1")
+	r.Header.Set("X-Shopify-Shop-Domain", "a.myshopify.com")
+	source.ServeHTTP(httptest.NewRecorder(), r)
+	if shop != "a.myshopify.com" {
+		t.Errorf("shop = %q", shop)
+	}
+}
+
+// Both providers send webhooks over the default limit.
+func TestLargeWebhooks(t *testing.T) {
+	for _, tt := range []struct {
+		config hookeep.SourceConfig
+		size   int
+		status int
+	}{
+		{GitHub("secret"), 25_000_000, 200}, {GitHub("secret"), 27_000_000, 413},
+		{Meta("secret", "token"), 3_000_000, 200}, {Meta("secret", "token"), 4_000_000, 413},
+		{Stripe("secret"), 2_000_000, 413},
+	} {
+		keeper, err := hookeep.New(hookeep.Config{Logger: slog.New(slog.DiscardHandler)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := keeper.Source(tt.config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := hookeeptest.NewRequest(t, tt.config, "/", `{"object":"x","filler":"`+strings.Repeat("a", tt.size-25)+`"}`)
+		r.Header.Set("X-GitHub-Event", "push")
+		w := httptest.NewRecorder()
+		if source.ServeHTTP(w, r); w.Code != tt.status {
+			t.Errorf("%s, %d bytes: status = %d, want %d", tt.config.Name, tt.size, w.Code, tt.status)
+		}
+	}
+}
+
 // The Paystack-Signature changes when an event is resent, but the key must not.
 func TestPaystackResent(t *testing.T) {
 	hookeeptest.Check(t, Paystack("whsec_test"),

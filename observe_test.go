@@ -52,7 +52,7 @@ func TestObserve(t *testing.T) {
 				ts.config.Setup.Get = func(context.Context, Request) (Reply, error) { return Reply{}, nil }
 			}
 			if tt.busy {
-				ts.keeper.slots <- struct{}{}
+				ts.slots <- struct{}{}
 			}
 			if tt.method == "" {
 				tt.method = http.MethodPost

@@ -61,9 +61,10 @@ func ExampleJoin() {
 
 // signedAddress verifies a signature of the webhook's full address and the body.
 func signedAddress(address, secret string) hookeep.Verifier {
-	return hookeep.VerifierFunc(func(_ context.Context, r hookeep.Request) error {
-		if secret == "" {
-			return errors.New("no secret")
+	secrets := hookeep.NewSecrets(secret)
+	verify := func(_ context.Context, r hookeep.Request) error {
+		if err := secrets.Validate(); err != nil {
+			return err
 		}
 		got, err := base64.StdEncoding.DecodeString(r.Header.Get("X-Acme-Signature"))
 		if err != nil {
@@ -76,8 +77,17 @@ func signedAddress(address, secret string) hookeep.Verifier {
 			return errors.New("signature doesn't match")
 		}
 		return nil
-	})
+	}
+	return acmeVerifier{verify, secrets}
 }
+
+type acmeVerifier struct {
+	hookeep.VerifierFunc
+	secrets hookeep.Secrets
+}
+
+// Validate stops the app at startup if the secret is missing.
+func (v acmeVerifier) Validate() error { return v.secrets.Validate() }
 
 // Write a function for providers that sign in another way.
 func ExampleVerifierFunc() {
@@ -87,6 +97,16 @@ func ExampleVerifierFunc() {
 
 // The signature comes from the openssl command.
 func TestSignedAddress(t *testing.T) {
+	keeper, err := hookeep.New(hookeep.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keeper.Source(hookeep.SourceConfig{
+		Name: "acme", Verifier: signedAddress("", ""), Type: hookeep.FromJSON("type"), Key: hookeep.FromJSON("id"),
+	}); err == nil {
+		t.Error("a missing secret didn't stop the app at startup")
+	}
+
 	const address = "https://example.com/webhooks/acme"
 	r := hookeep.Request{Header: http.Header{}, Body: []byte(`{"id":1}`)}
 	r.Header.Set("X-Acme-Signature", "8tB7WqP3QijqBWwYdIfDyGEX+/rQH4mH+bzbD5+zbcM=")

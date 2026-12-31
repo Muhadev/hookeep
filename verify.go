@@ -57,7 +57,8 @@ func (r Request) header(name string) (string, error) {
 // verifier's error is neither sent nor logged.
 //
 // Write one for providers that the built-in verifiers don't cover. Compare
-// signatures with [crypto/hmac.Equal], never with ==.
+// signatures with [crypto/hmac.Equal], never with ==. Implement [Validator] too,
+// so that a missing secret stops the app at startup.
 type Verifier interface {
 	Verify(ctx context.Context, r Request) error
 }
@@ -68,7 +69,8 @@ type VerifierFunc func(ctx context.Context, r Request) error
 // Verify calls f.
 func (f VerifierFunc) Verify(ctx context.Context, r Request) error { return f(ctx, r) }
 
-func (f VerifierFunc) validate() error {
+// Validate implements [Validator].
+func (f VerifierFunc) Validate() error {
 	if f == nil {
 		return failure("missing")
 	}
@@ -112,13 +114,19 @@ func (s Secrets) GoString() string { return s.String() }
 // LogValue keeps the secrets out of structured logs.
 func (s Secrets) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
-func (s Secrets) validate() error {
+// Validate returns an error if there are no secrets, or if one is empty or has
+// spaces or newlines around it.
+func (s Secrets) Validate() error {
 	if len(s.values()) == 0 {
 		return failure("no secrets")
 	}
 	for _, value := range s.values() {
-		if strings.TrimSpace(value) == "" {
+		switch strings.TrimSpace(value) {
+		case "":
 			return failure("a secret is empty")
+		case value:
+		default: // Often a newline from a file. Every webhook would be rejected.
+			return failure("a secret starts or ends with a space or newline")
 		}
 	}
 	return nil
@@ -177,7 +185,7 @@ func validateHMAC(header string, algorithm Algorithm, secrets Secrets) error {
 	if algorithm.new() == nil {
 		return failure("unknown algorithm")
 	}
-	return secrets.validate()
+	return secrets.Validate()
 }
 
 // matchHMAC reports whether any of the signatures is the HMAC of the parts
@@ -219,7 +227,7 @@ type HMAC struct {
 
 // Verify implements [Verifier].
 func (v HMAC) Verify(ctx context.Context, r Request) error {
-	if err := v.validate(); err != nil {
+	if err := v.Validate(); err != nil {
 		return err
 	}
 	value, err := r.header(v.Header)
@@ -244,7 +252,8 @@ func (v HMAC) Verify(ctx context.Context, r Request) error {
 	return nil
 }
 
-func (v HMAC) validate() error {
+// Validate implements [Validator].
+func (v HMAC) Validate() error {
 	if v.Encoding != Hex && v.Encoding != Base64 {
 		return failure("unknown encoding")
 	}
@@ -333,7 +342,7 @@ type TimestampedHMAC struct {
 
 // Verify implements [Verifier].
 func (v TimestampedHMAC) Verify(ctx context.Context, r Request) error {
-	if err := v.validate(); err != nil {
+	if err := v.Validate(); err != nil {
 		return err
 	}
 	value, err := r.header(v.Header)
@@ -353,7 +362,8 @@ func (v TimestampedHMAC) Verify(ctx context.Context, r Request) error {
 	return nil
 }
 
-func (v TimestampedHMAC) validate() error {
+// Validate implements [Validator].
+func (v TimestampedHMAC) Validate() error {
 	if v.Tolerance < 0 {
 		return failure("tolerance is negative")
 	}
@@ -459,7 +469,8 @@ func (v StandardWebhooks) Verify(ctx context.Context, r Request) error {
 	return nil
 }
 
-func (v StandardWebhooks) validate() error {
+// Validate implements [Validator].
+func (v StandardWebhooks) Validate() error {
 	if v.Tolerance < 0 {
 		return failure("tolerance is negative")
 	}
@@ -476,7 +487,7 @@ func (v StandardWebhooks) headerPrefix() string {
 
 // keys decodes the secrets.
 func (v StandardWebhooks) keys() (Secrets, error) {
-	if err := v.Secrets.validate(); err != nil {
+	if err := v.Secrets.Validate(); err != nil {
 		return Secrets{}, err
 	}
 	var keys []string
@@ -508,7 +519,7 @@ type Ed25519 struct {
 
 // Verify implements [Verifier].
 func (v Ed25519) Verify(ctx context.Context, r Request) error {
-	if err := v.validate(); err != nil {
+	if err := v.Validate(); err != nil {
 		return err
 	}
 	value, err := r.header(v.Header)
@@ -533,7 +544,8 @@ func (v Ed25519) Verify(ctx context.Context, r Request) error {
 	return failure("signature doesn't match")
 }
 
-func (v Ed25519) validate() error {
+// Validate implements [Validator].
+func (v Ed25519) Validate() error {
 	if v.Header == "" {
 		return failure("no header name")
 	}
@@ -561,7 +573,7 @@ type SharedSecret struct {
 
 // Verify implements [Verifier].
 func (v SharedSecret) Verify(ctx context.Context, r Request) error {
-	if err := v.validate(); err != nil {
+	if err := v.Validate(); err != nil {
 		return err
 	}
 	value, err := r.header(v.Header)
@@ -588,11 +600,12 @@ func matchSecret(secrets Secrets, value string) error {
 	return nil
 }
 
-func (v SharedSecret) validate() error {
+// Validate implements [Validator].
+func (v SharedSecret) Validate() error {
 	if v.Header == "" {
 		return failure("no header name")
 	}
-	return v.Secrets.validate()
+	return v.Secrets.Validate()
 }
 
 // URLSecret verifies that the last part of the URL's path is a secret, as in
@@ -614,7 +627,7 @@ const minURLSecret = 32
 
 // Verify implements [Verifier].
 func (v URLSecret) Verify(ctx context.Context, r Request) error {
-	if err := v.validate(); err != nil {
+	if err := v.Validate(); err != nil {
 		return err
 	}
 	if r.URL == nil {
@@ -623,8 +636,9 @@ func (v URLSecret) Verify(ctx context.Context, r Request) error {
 	return matchSecret(v.Secrets, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
 }
 
-func (v URLSecret) validate() error {
-	if err := v.Secrets.validate(); err != nil {
+// Validate implements [Validator].
+func (v URLSecret) Validate() error {
+	if err := v.Secrets.Validate(); err != nil {
 		return err
 	}
 	for _, secret := range v.Secrets.values() {
@@ -639,3 +653,12 @@ func (v URLSecret) validate() error {
 	}
 	return nil
 }
+
+// secretHeaders names the headers that hold a signature or secret, which
+// SourceConfig.KeepHeaders must not pass on.
+
+func (v HMAC) secretHeaders() []string             { return []string{v.Header} }
+func (v TimestampedHMAC) secretHeaders() []string  { return []string{v.Header} }
+func (v StandardWebhooks) secretHeaders() []string { return []string{v.headerPrefix() + "signature"} }
+func (v Ed25519) secretHeaders() []string          { return []string{v.Header} }
+func (v SharedSecret) secretHeaders() []string     { return []string{v.Header} }

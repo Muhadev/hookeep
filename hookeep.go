@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -15,6 +17,10 @@ const (
 	// smallBodyBytes is how much of a body is read before the request counts
 	// towards any limit. Most webhooks are smaller.
 	smallBodyBytes = 32 << 10
+
+	// Bodies over hugeBodyBytes are rare and costly, so few are read at once.
+	hugeBodyBytes = 1 << 20
+	maxHuge       = 4
 )
 
 // Config holds the settings shared by every source. The zero value is usable.
@@ -25,17 +31,25 @@ type Config struct {
 	Logger *slog.Logger
 
 	// MaxBodyBytes is the largest request body accepted. Larger requests get
-	// a 413 response. The default is 1 MiB.
+	// a 413 response. The default is 1 MiB. It protects your server's memory:
+	// a body must be read before its signature can be checked, so strangers
+	// could otherwise fill it. Raise or lower it to suit your app.
+	//
+	// If a source sets its own MaxBodyBytes, that is used instead, as in
+	// providers.GitHub and providers.Meta.
 	MaxBodyBytes int64
 
-	// MaxConcurrent is the most webhooks verified and handled at once. Requests
-	// over the limit get a 503 response, so the provider resends them. The
-	// default is 100.
+	// MaxConcurrent is the most webhooks that EACH source verifies and handles
+	// at once, so a slow handler for one provider can't block the others.
+	// Requests over the limit get a 503 response, which tells the provider to
+	// resend them. The default is 100.
 	//
 	// A request counts once its body has been read, so slow clients can't block
 	// webhooks. Bodies over 32 KiB also need a place in a second limit of the
-	// same size while they are read, because they use more memory. Set
-	// ReadTimeout on your [net/http.Server] to disconnect slow clients.
+	// same size while they are read, because they use more memory. No more than
+	// 4 bodies over 1 MiB are read at once for each source. Set ReadTimeout on
+	// your [net/http.Server] to disconnect slow clients, which could otherwise
+	// fill the limits on large bodies.
 	MaxConcurrent int
 
 	// Observe is called after each response, for metrics. It runs during the
@@ -47,11 +61,10 @@ type Config struct {
 // Keeper owns the settings shared by a set of webhook sources. Create one per
 // app with [New].
 type Keeper struct {
-	logger       *slog.Logger
-	maxBodyBytes int64
-	observe      func(context.Context, Result)
-	slots        chan struct{} // Holds one value per request being handled.
-	largeSlots   chan struct{} // Holds one value per large body in memory.
+	logger        *slog.Logger
+	maxBodyBytes  int64
+	maxConcurrent int
+	observe       func(context.Context, Result)
 
 	mu    sync.Mutex
 	names map[string]bool
@@ -75,17 +88,17 @@ func New(config Config) (*Keeper, error) {
 		config.MaxConcurrent = defaultMaxConcurrent
 	}
 	return &Keeper{
-		logger:       config.Logger,
-		maxBodyBytes: config.MaxBodyBytes,
-		observe:      config.Observe,
-		slots:        make(chan struct{}, config.MaxConcurrent),
-		largeSlots:   make(chan struct{}, config.MaxConcurrent),
-		names:        make(map[string]bool),
+		logger:        config.Logger,
+		maxBodyBytes:  config.MaxBodyBytes,
+		maxConcurrent: config.MaxConcurrent,
+		observe:       config.Observe,
+		names:         make(map[string]bool),
 	}, nil
 }
 
 // SourceConfig describes how to read webhooks from one provider. Every field
-// is required except Setup. The providers package has ready-made ones.
+// is required except Setup, MaxBodyBytes and KeepHeaders. The providers package
+// has ready-made ones.
 type SourceConfig struct {
 	// Name identifies the source, for example "stripe". Event keys are unique
 	// within a source, so don't change the name once you have saved events.
@@ -106,6 +119,19 @@ type SourceConfig struct {
 	// Setup answers the requests that some providers send to check that the
 	// URL is yours. Leave it out if the provider doesn't.
 	Setup Setup
+
+	// MaxBodyBytes replaces [Config.MaxBodyBytes] for this source, for
+	// providers that send larger webhooks. Zero means no change.
+	MaxBodyBytes int64
+
+	// KeepHeaders names request headers to copy to [Event.Header], for
+	// providers that put something your handler needs there. Headers that hold
+	// credentials, or the signature that a built-in verifier checks, are
+	// refused. With your own verifier, don't list one that holds a secret.
+	//
+	// HEADERS USUALLY AREN'T SIGNED, so an attacker who captured a request can
+	// change them.
+	KeepHeaders []string
 }
 
 // Setup answers a provider's setup requests, which need a particular reply and
@@ -153,23 +179,67 @@ func (k *Keeper) Source(config SourceConfig) (*Source, error) {
 		}
 	}
 
+	if config.MaxBodyBytes < 0 {
+		return nil, fmt.Errorf("hookeep: source %q: MaxBodyBytes is negative", config.Name)
+	}
+	if config.MaxBodyBytes == 0 {
+		config.MaxBodyBytes = k.maxBodyBytes
+	}
+	if err := checkKeepHeaders(config); err != nil {
+		return nil, fmt.Errorf("hookeep: source %q: KeepHeaders: %w", config.Name, err)
+	}
+	config.KeepHeaders = slices.Clone(config.KeepHeaders) // The caller may change theirs.
+
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.names[config.Name] {
 		return nil, fmt.Errorf("hookeep: source %q already exists", config.Name)
 	}
 	k.names[config.Name] = true
-	return &Source{keeper: k, config: config, handlers: make(map[string]HandlerFunc)}, nil
+	return &Source{
+		keeper:     k,
+		config:     config,
+		handlers:   make(map[string]HandlerFunc),
+		slots:      make(chan struct{}, k.maxConcurrent),
+		largeSlots: make(chan struct{}, k.maxConcurrent),
+		hugeSlots:  make(chan struct{}, min(k.maxConcurrent, maxHuge)),
+		unhandled:  &typeSet{},
+	}, nil
+}
+
+func checkKeepHeaders(config SourceConfig) error {
+	secret := []string{"Authorization", "Proxy-Authorization", "Cookie"}
+	if v, ok := config.Verifier.(interface{ secretHeaders() []string }); ok {
+		secret = append(secret, v.secretHeaders()...)
+	}
+	for _, name := range config.KeepHeaders {
+		if name == "" {
+			return failure("a header name is empty")
+		}
+		for _, s := range secret {
+			if strings.EqualFold(name, s) {
+				return fmt.Errorf("%s holds a secret or signature", s)
+			}
+		}
+	}
+	return nil
+}
+
+// Validator is an optional interface for a [Verifier] or [Extractor] that can
+// check its own settings, such as whether its secret is missing.
+// [Keeper.Source] calls Validate and returns its error, so don't put the secret
+// in the text.
+type Validator interface {
+	Validate() error
 }
 
 // validate reports whether a verifier or extractor is set up correctly.
-// Custom ones can't be checked beyond being present.
 func validate(v any) error {
 	if v == nil {
 		return failure("missing")
 	}
-	if v, ok := v.(interface{ validate() error }); ok {
-		return v.validate()
+	if v, ok := v.(Validator); ok {
+		return v.Validate()
 	}
 	return nil
 }

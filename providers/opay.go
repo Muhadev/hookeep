@@ -36,8 +36,8 @@ func OPay(secretKey string, others ...string) hookeep.SourceConfig {
 	return hookeep.SourceConfig{
 		Name: "opay",
 		Verifier: opayVerifier{
-			startupCheck: startupCheck{Header: "none", Secrets: hookeep.NewSecrets(secretKey, others...)},
-			secrets:      func() []string { return append([]string{secretKey}, others...) },
+			check:   hookeep.NewSecrets(secretKey, others...),
+			secrets: func() []string { return append([]string{secretKey}, others...) },
 		},
 		Type: hookeep.FromJSON("type"),
 		Key: hookeep.ExtractorFunc(func(r hookeep.Request) (string, error) {
@@ -54,25 +54,24 @@ func OPay(secretKey string, others ...string) hookeep.SourceConfig {
 	}
 }
 
-// startupCheck gives a verifier the core's check for missing secrets, which
-// stops the app at startup.
-type startupCheck = hookeep.SharedSecret
-
 type opayVerifier struct {
-	startupCheck
+	check   hookeep.Secrets
 	secrets func() []string // A function, so that printing it shows nothing.
 }
 
+// Validate implements [hookeep.Validator].
+func (v opayVerifier) Validate() error { return v.check.Validate() }
+
 func (v opayVerifier) Verify(_ context.Context, r hookeep.Request) error {
+	if err := v.Validate(); err != nil {
+		return err
+	}
 	signature, p, err := parseOPay(r.Body)
 	if err != nil {
 		return err
 	}
 	matched := false
 	for _, secret := range v.secrets() {
-		if strings.TrimSpace(secret) == "" {
-			return errors.New("empty secret")
-		}
 		if hmac.Equal(p.sign(secret), signature) {
 			matched = true
 		}

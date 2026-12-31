@@ -36,6 +36,7 @@ func TestPrintingHidesSecretsAndPayloads(t *testing.T) {
 	secrets := NewSecrets(marker, marker+"-old")
 	values := map[string]any{
 		"event":            Event{Source: "stripe", Payload: []byte(marker)},
+		"event header":     Event{Header: http.Header{"X": {marker}}},
 		"event pointer":    &Event{Source: "stripe", Payload: []byte(marker)},
 		"request":          Request{Header: http.Header{"X": {marker}}, Body: []byte(marker)},
 		"secrets":          secrets,

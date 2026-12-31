@@ -57,14 +57,16 @@ verifier := hookeep.TimestampedHMAC{
 2. Deploy with the new secret in `STRIPE_WEBHOOK_SECRET` and the old one in `STRIPE_WEBHOOK_SECRET_OLD`.
 3. Once the provider signs only with the new secret, remove the old one and deploy again.
 
-If the old secret was leaked, don't keep it. Remove it at once, and let the provider resend anything you reject.
+If the old secret was leaked, don't keep it. Remove it at once. Most providers resend anything you reject.
 
-If the provider can't keep the old secret active, webhooks sent between steps 1 and 2 are rejected. The provider will resend them.
+If the provider can't keep the old secret active, webhooks sent between steps 1 and 2 are rejected. Most providers will resend them.
+
+GitHub never resends by itself. Within 3 days, [resend its failed webhooks](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries) by hand or through its API.
 
 ## Behind a proxy
 
 - The proxy must pass the body and the signature header through unchanged.
-- Its body size limit should be at least hookeep's, which is 1 MiB by default.
+- Its body size limit should be at least hookeep's: 1 MiB by default, 25 MiB for GitHub and 3 MiB for Meta.
 - To restrict requests to a provider's published IP addresses, do it in the proxy. Verify signatures as well.
 
 ## What to watch
@@ -74,10 +76,13 @@ hookeep logs to `slog`. Useful alerts:
 | Log message | Meaning |
 |---|---|
 | `verification failed`, many at once | A secret changed, or someone is sending fake webhooks |
-| `can't read the event type` or `key` | The provider changed its format. The provider will keep resending these |
-| `handler failed` | Your handler returned an error, and the provider will resend |
+| `can't read the event type` or `key` | The provider changed its format. Most providers will keep resending these |
+| `handler failed` | Your handler returned an error, and most providers will resend |
 | `handler failed permanently` | Your handler returned a `Permanent` error, and the event will not be resent |
-| `too many at once` | Handlers are too slow, or `MaxConcurrent` is too low |
+| `too many at once` | This source's handlers are too slow, or `MaxConcurrent` is too low |
+| `too many large bodies at once` | Someone may be sending large bodies slowly. Check that `ReadTimeout` is set |
+| `body is too large` | The provider sends more than `MaxBodyBytes`, or someone is sending junk |
+| `ignored an event with no handler` | You don't handle this type. Check the spelling in `Handle` if you meant to. It is a warning once for each type, then a debug message |
 
 For metrics, set `Observe`. It is called once for each request, with the source, event type, outcome, status and duration. This example uses Go's `expvar`:
 

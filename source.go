@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"runtime"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -17,13 +20,43 @@ type Source struct {
 	keeper   *Keeper
 	config   SourceConfig
 	handlers map[string]HandlerFunc
+
+	slots      chan struct{} // Holds one value per request being handled.
+	largeSlots chan struct{} // Holds one value per body over smallBodyBytes.
+	hugeSlots  chan struct{} // Holds one value per body over hugeBodyBytes.
+	unhandled  *typeSet      // Event types that were already warned about.
+}
+
+// typeSet remembers a limited number of event types.
+type typeSet struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+const maxTypeSet = 100
+
+// add reports whether the type is new. It is false once the set is full: some
+// types come from unsigned headers, so nobody may use them to fill memory or
+// logs.
+func (t *typeSet) add(eventType string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.seen[eventType] || len(t.seen) >= maxTypeSet {
+		return false
+	}
+	if t.seen == nil {
+		t.seen = make(map[string]bool)
+	}
+	t.seen[eventType] = true
+	return true
 }
 
 // Handle registers the handler for an event type. Register every handler
 // before serving requests. Like [http.ServeMux.Handle], it panics if the type
 // is empty, the handler is nil or the type already has a handler.
 //
-// Verified events with no handler get a 200 response and are ignored.
+// Verified events with no handler get a 200 response and are ignored. The first
+// one of each type is logged as a warning, in case the type is misspelled here.
 func (s *Source) Handle(eventType string, handler HandlerFunc) {
 	if err := checkValue(eventType); err != nil {
 		panic(fmt.Sprintf("hookeep: event type %q: %v", eventType, err))
@@ -96,8 +129,8 @@ func (r *Reply) write(w http.ResponseWriter) int {
 }
 
 // receive handles a request. It returns the outcome, the event type if there is
-// a handler for it, and a reply if it was a setup request. The order of the steps matters: nothing may use the body
-// before it has been verified.
+// a handler for it, and a reply if it was a setup request. The order of the
+// steps matters: nothing may use the body before it has been verified.
 func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcome, eventType string, reply *Reply) {
 	log := func(level slog.Level, message string, attrs ...slog.Attr) {
 		attrs = append([]slog.Attr{slog.String("source", s.config.Name)}, attrs...)
@@ -111,11 +144,11 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 	}()
 
 	if r.Method == http.MethodGet && s.config.Setup.Get != nil {
-		if !acquire(s.keeper.slots) {
+		if !acquire(s.slots) {
 			log(slog.LevelWarn, "rejected a setup request: too many at once")
 			return Overloaded, "", nil
 		}
-		defer release(s.keeper.slots)
+		defer release(s.slots)
 		reply, err := s.config.Setup.Get(r.Context(), Request{URL: r.URL, Header: r.Header})
 		if err != nil {
 			log(slog.LevelWarn, "rejected a setup request")
@@ -131,17 +164,23 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 	// Anyone can send a request, so nothing here may let a slow or unverified
 	// client stop other webhooks. Small bodies are read without a limit, since
 	// a waiting client then costs little more than its connection.
-	limited := http.MaxBytesReader(w, r.Body, s.keeper.maxBodyBytes)
-	body, err := io.ReadAll(io.LimitReader(limited, smallBodyBytes))
-	if err == nil && len(body) == smallBodyBytes {
-		if !acquire(s.keeper.largeSlots) {
+	limited := http.MaxBytesReader(w, r.Body, s.config.MaxBodyBytes)
+	size := int64(smallBodyBytes)
+	body, err := readUpTo(size, nil, limited)
+	for _, next := range []struct {
+		slots chan struct{}
+		size  int64
+	}{{s.largeSlots, hugeBodyBytes}, {s.hugeSlots, math.MaxInt64}} {
+		if err != nil || int64(len(body)) < size {
+			break // Failed, or finished.
+		}
+		if !acquire(next.slots) {
 			log(slog.LevelWarn, "rejected a webhook: too many large bodies at once")
 			return Overloaded, "", nil
 		}
-		defer release(s.keeper.largeSlots)
-		var rest []byte
-		rest, err = io.ReadAll(limited)
-		body = append(body, rest...)
+		defer release(next.slots)
+		size = next.size
+		body, err = readUpTo(size, body, limited)
 	}
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
@@ -152,11 +191,11 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 		return Unreadable, "", nil
 	}
 
-	if !acquire(s.keeper.slots) {
+	if !acquire(s.slots) {
 		log(slog.LevelWarn, "rejected a webhook: too many at once")
 		return Overloaded, "", nil
 	}
-	defer release(s.keeper.slots)
+	defer release(s.slots)
 	request := Request{URL: r.URL, Header: r.Header, Body: body}
 
 	if err := s.config.Verifier.Verify(r.Context(), request); err != nil {
@@ -183,7 +222,11 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 	}
 	handler := s.handlers[name]
 	if handler == nil {
-		log(slog.LevelDebug, "ignored an event with no handler", slog.String("type", name))
+		level := slog.LevelDebug
+		if s.unhandled.add(name) {
+			level = slog.LevelWarn
+		}
+		log(level, "ignored an event with no handler", slog.String("type", name))
 		return Ignored, "", nil
 	}
 	eventType = name // From here on, a panic is reported with the type.
@@ -201,6 +244,7 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 		Type:       eventType,
 		Key:        key,
 		Payload:    body,
+		Header:     s.keptHeaders(r.Header),
 		ReceivedAt: time.Now(),
 	}
 	if err := handler(r.Context(), event); err != nil {
@@ -212,6 +256,26 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 		return HandlerFailed, eventType, nil
 	}
 	return Handled, eventType, nil
+}
+
+// readUpTo adds to body from r until it has size bytes or r ends.
+func readUpTo(size int64, body []byte, r io.Reader) ([]byte, error) {
+	rest, err := io.ReadAll(io.LimitReader(r, size-int64(len(body))))
+	if body == nil {
+		return rest, err
+	}
+	return append(body, rest...), err
+}
+
+// keptHeaders copies the headers that the source is set up to pass on.
+func (s *Source) keptHeaders(from http.Header) http.Header {
+	kept := http.Header{}
+	for _, name := range s.config.KeepHeaders {
+		if values := from.Values(name); len(values) > 0 {
+			kept[http.CanonicalHeaderKey(name)] = slices.Clone(values)
+		}
+	}
+	return kept
 }
 
 // acquire takes a place in a limit, or reports false if it is full.

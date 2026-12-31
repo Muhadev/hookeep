@@ -10,7 +10,10 @@ The first version to try. Not for production yet: the providers haven't been tri
 
 ### Added
 
-- Receive webhooks through `net/http`, with limits on body size and concurrent requests.
+- Receive webhooks through `net/http`, with limits on body size and concurrent requests for each source.
+- `SourceConfig.MaxBodyBytes`, for providers that send large webhooks. It is set for GitHub and Meta.
+- `SourceConfig.KeepHeaders` and `Event.Header`, for providers that put something useful in a header, such as Shopify's shop.
+- `Validator`, so that your own verifiers can stop the app at startup too.
 - Verify HMAC, timestamped HMAC and shared-secret signatures, or use your own function.
 - Accept several secrets at once, so that one can be replaced without downtime.
 - Read an event's type and key from JSON, headers or your own function.

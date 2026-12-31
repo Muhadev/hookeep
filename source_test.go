@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -125,7 +126,7 @@ func TestResponses(t *testing.T) {
 			if tt.status != 200 && tt.status != 405 && ts.logs.Len() == 0 {
 				t.Error("nothing was logged")
 			}
-			if len(ts.keeper.slots) != 0 || len(ts.keeper.largeSlots) != 0 {
+			if len(ts.slots) != 0 || len(ts.largeSlots) != 0 {
 				t.Error("the request kept its place in the concurrency limit")
 			}
 		})
@@ -194,6 +195,14 @@ func TestConfigErrors(t *testing.T) {
 		"empty secret":        func(c *SourceConfig) { hmac := hmac; hmac.Secrets = NewSecrets(""); c.Verifier = hmac },
 		"blank secret":        func(c *SourceConfig) { hmac := hmac; hmac.Secrets = NewSecrets(" \n"); c.Verifier = hmac },
 		"second secret empty": func(c *SourceConfig) { hmac := hmac; hmac.Secrets = NewSecrets("a", ""); c.Verifier = hmac },
+		"newline in secret":   func(c *SourceConfig) { hmac := hmac; hmac.Secrets = NewSecrets("a\n"); c.Verifier = hmac },
+		"space in 2nd secret": func(c *SourceConfig) { hmac := hmac; hmac.Secrets = NewSecrets("a", " b"); c.Verifier = hmac },
+		"custom validator":    func(c *SourceConfig) { c.Verifier = invalid{} },
+		"negative body limit": func(c *SourceConfig) { c.MaxBodyBytes = -1 },
+		"keeps empty header":  func(c *SourceConfig) { c.KeepHeaders = []string{""} },
+		"keeps credentials":   func(c *SourceConfig) { c.KeepHeaders = []string{"authorization"} },
+		"keeps signature":     func(c *SourceConfig) { c.KeepHeaders = []string{"X-Other", "x-sig"} },
+		"keeps secret":        func(c *SourceConfig) { c.Verifier = SharedSecret{"X-Key", secrets}; c.KeepHeaders = []string{"X-Key"} },
 		"no secrets":          func(c *SourceConfig) { hmac := hmac; hmac.Secrets = Secrets{}; c.Verifier = hmac },
 		"no algorithm":        func(c *SourceConfig) { hmac := hmac; hmac.Algorithm = 0; c.Verifier = hmac },
 		"no encoding":         func(c *SourceConfig) { hmac := hmac; hmac.Encoding = 0; c.Verifier = hmac },
@@ -364,7 +373,7 @@ func TestSetup(t *testing.T) {
 			if out := ts.logs.String() + w.Body.String(); strings.Contains(out, marker) || strings.Contains(out, "s3cret") {
 				t.Errorf("a secret, payload or error leaked:\n%s", out)
 			}
-			if len(ts.keeper.slots) != 0 {
+			if len(ts.slots) != 0 {
 				t.Error("the request kept its place in the concurrency limit")
 			}
 		})
@@ -374,8 +383,136 @@ func TestSetup(t *testing.T) {
 func TestSetupCountsTowardsLimit(t *testing.T) {
 	ts := newTestSource(t, Config{MaxConcurrent: 1}, func(context.Context, Event) error { return nil })
 	ts.config.Setup.Get = func(context.Context, Request) (Reply, error) { return Reply{}, nil }
-	ts.keeper.slots <- struct{}{}
+	ts.slots <- struct{}{}
 	if w := send(ts, "GET", "", nil); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", w.Code)
+	}
+}
+
+type invalid struct{ VerifierFunc }
+
+func (invalid) Validate() error { return errors.New("no secret") }
+
+// quietSource returns a source whose secret is "s3cret", for tests that need
+// several sources or unusual settings.
+func quietSource(t *testing.T, keeper *Keeper, name string, change func(*SourceConfig), handler HandlerFunc) *Source {
+	t.Helper()
+	config := SourceConfig{
+		Name:     name,
+		Verifier: SharedSecret{Header: "X-Secret", Secrets: NewSecrets("s3cret")},
+		Type:     FromJSON("type"),
+		Key:      FromJSON("id"),
+	}
+	if change != nil {
+		change(&config)
+	}
+	source, err := keeper.Source(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.Handle("paid", handler)
+	return source
+}
+
+func TestSourcesDoNotBlockEachOther(t *testing.T) {
+	keeper, err := New(Config{MaxConcurrent: 1, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := func(context.Context, Event) error { return nil }
+	busy, other := quietSource(t, keeper, "busy", nil, ok), quietSource(t, keeper, "other", nil, ok)
+	for _, slots := range []chan struct{}{busy.slots, busy.largeSlots, busy.hugeSlots} {
+		slots <- struct{}{}
+	}
+	if w := send(busy, "POST", "s3cret", strings.NewReader(goodBody)); w.Code != 503 {
+		t.Errorf("busy source: status = %d, want 503", w.Code)
+	}
+	if w := send(other, "POST", "s3cret", strings.NewReader(largeBody(smallBodyBytes))); w.Code != 200 {
+		t.Errorf("other source: status = %d, want 200", w.Code)
+	}
+}
+
+func TestSourceBodyLimit(t *testing.T) {
+	keeper, err := New(Config{MaxBodyBytes: 100, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := func(context.Context, Event) error { return nil }
+	usual := quietSource(t, keeper, "usual", nil, ok)
+	larger := quietSource(t, keeper, "larger", func(c *SourceConfig) { c.MaxBodyBytes = 1000 }, ok)
+	smaller := quietSource(t, keeper, "smaller", func(c *SourceConfig) { c.MaxBodyBytes = 10 }, ok)
+	for _, tt := range []struct {
+		source *Source
+		body   string
+		status int
+	}{{usual, goodBody, 200}, {usual, largeBody(200), 413}, {larger, largeBody(200), 200}, {larger, largeBody(1000), 413}, {smaller, goodBody, 413}} {
+		if w := send(tt.source, "POST", "s3cret", strings.NewReader(tt.body)); w.Code != tt.status {
+			t.Errorf("%s, %d bytes: status = %d, want %d", tt.source.config.Name, len(tt.body), w.Code, tt.status)
+		}
+	}
+}
+
+func TestHugeBodiesAreLimited(t *testing.T) {
+	keeper, err := New(Config{MaxBodyBytes: 3 << 20, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	source := quietSource(t, keeper, "test", nil, func(_ context.Context, e Event) error { got = string(e.Payload); return nil })
+	overhead := len(largeBody(0))
+	for _, size := range []int{hugeBodyBytes - 1, hugeBodyBytes, hugeBodyBytes + 1, 2 << 20} {
+		body := largeBody(size - overhead)
+		if w := send(source, "POST", "s3cret", strings.NewReader(body)); w.Code != 200 || got != body {
+			t.Errorf("%d bytes: status = %d, received %d bytes", size, w.Code, len(got))
+		}
+	}
+	if len(source.largeSlots) != 0 || len(source.hugeSlots) != 0 {
+		t.Error("places still held")
+	}
+	for range maxHuge {
+		source.hugeSlots <- struct{}{}
+	}
+	if w := send(source, "POST", "s3cret", strings.NewReader(largeBody(hugeBodyBytes))); w.Code != 503 {
+		t.Errorf("huge body over the limit: status = %d, want 503", w.Code)
+	}
+	if w := send(source, "POST", "s3cret", strings.NewReader(largeBody(hugeBodyBytes/2))); w.Code != 200 {
+		t.Errorf("large body meanwhile: status = %d, want 200", w.Code)
+	}
+}
+
+func TestKeepHeaders(t *testing.T) {
+	keeper, err := New(Config{Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got http.Header
+	handler := func(_ context.Context, e Event) error { got = e.Header; return nil }
+	keeping := quietSource(t, keeper, "keeping", func(c *SourceConfig) { c.KeepHeaders = []string{"x-shop", "X-Absent"} }, handler)
+	usual := quietSource(t, keeper, "usual", nil, handler)
+	for source, want := range map[*Source]int{keeping: 1, usual: 0} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(goodBody))
+		r.Header.Set("X-Secret", "s3cret")
+		r.Header.Set("X-Shop", "a")
+		source.ServeHTTP(httptest.NewRecorder(), r)
+		if len(got) != want || want == 1 && got.Get("X-Shop") != "a" {
+			t.Errorf("%s: header = %v", source.config.Name, got)
+		}
+	}
+}
+
+func TestUnhandledTypesWarnOnce(t *testing.T) {
+	ts := newTestSource(t, Config{}, func(context.Context, Event) error { return nil })
+	warnings := func() int { return strings.Count(ts.logs.String(), "level=WARN") }
+	for range 3 {
+		send(ts, "POST", "s3cret", strings.NewReader(`{"type":"other","id":"1"}`))
+	}
+	if n := warnings(); n != 1 {
+		t.Errorf("%d warnings for one type, want 1", n)
+	}
+	for i := range 2 * maxTypeSet {
+		send(ts, "POST", "s3cret", strings.NewReader(fmt.Sprintf(`{"type":"t%d","id":"1"}`, i)))
+	}
+	if n := warnings(); n != maxTypeSet {
+		t.Errorf("%d warnings for many types, want %d", n, maxTypeSet)
 	}
 }

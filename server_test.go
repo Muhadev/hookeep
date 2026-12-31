@@ -97,7 +97,7 @@ func TestStalledLargeBodies(t *testing.T) {
 	for range 2 {
 		stalled = append(stalled, stall(t, server, 2*smallBodyBytes, smallBodyBytes+1))
 	}
-	waitFor(t, "large bodies to fill the limit", func() bool { return len(ts.keeper.largeSlots) == 2 })
+	waitFor(t, "large bodies to fill the limit", func() bool { return len(ts.largeSlots) == 2 })
 
 	if code := post(t, server.URL, goodBody); code != http.StatusOK {
 		t.Errorf("small webhook: status = %d, want 200", code)
@@ -109,7 +109,7 @@ func TestStalledLargeBodies(t *testing.T) {
 	for _, conn := range stalled { // The clients disconnect halfway through.
 		conn.Close()
 	}
-	waitFor(t, "places to be given back", func() bool { return len(ts.keeper.largeSlots) == 0 })
+	waitFor(t, "places to be given back", func() bool { return len(ts.largeSlots) == 0 })
 	if code := post(t, server.URL, largeBody(smallBodyBytes)); code != http.StatusOK {
 		t.Errorf("large webhook after they left: status = %d, want 200", code)
 	}
@@ -163,7 +163,7 @@ func TestHangingHandlerIsCancelled(t *testing.T) {
 		response.Body.Close()
 		t.Error("got a response, want a cancelled request")
 	}
-	waitFor(t, "the handler to stop", func() bool { return len(ts.keeper.slots) == 0 })
+	waitFor(t, "the handler to stop", func() bool { return len(ts.slots) == 0 })
 }
 
 // R10: the standard library's shutdown waits for running handlers.
@@ -271,8 +271,8 @@ func TestNoLeaksUnderMixedLoad(t *testing.T) {
 	goroutines, before := runtime.NumGoroutine(), heap()
 	run(5000)
 	waitFor(t, "goroutines to finish", func() bool { return runtime.NumGoroutine() <= goroutines })
-	if len(keeper.slots) != 0 || len(keeper.largeSlots) != 0 {
-		t.Errorf("places still held: %d and %d", len(keeper.slots), len(keeper.largeSlots))
+	if len(source.slots) != 0 || len(source.largeSlots) != 0 {
+		t.Errorf("places still held: %d and %d", len(source.slots), len(source.largeSlots))
 	}
 	if after := heap(); after > before+2<<20 {
 		t.Errorf("heap grew from %d to %d bytes", before, after)

@@ -26,7 +26,8 @@ type ExtractorFunc func(r Request) (string, error)
 // Extract calls f.
 func (f ExtractorFunc) Extract(r Request) (string, error) { return f(r) }
 
-func (f ExtractorFunc) validate() error {
+// Validate implements [Validator].
+func (f ExtractorFunc) Validate() error {
 	if f == nil {
 		return failure("missing")
 	}
@@ -63,7 +64,7 @@ func FromJSON(path ...string) Extractor { return jsonExtractor(path) }
 
 type jsonExtractor []string
 
-func (path jsonExtractor) validate() error {
+func (path jsonExtractor) Validate() error {
 	if len(path) == 0 {
 		return failure("no JSON field")
 	}
@@ -71,7 +72,7 @@ func (path jsonExtractor) validate() error {
 }
 
 func (path jsonExtractor) Extract(r Request) (string, error) {
-	if err := path.validate(); err != nil {
+	if err := path.Validate(); err != nil {
 		return "", err
 	}
 	raw := json.RawMessage(r.Body)
@@ -118,7 +119,7 @@ func FromHeader(name string) Extractor { return headerExtractor(name) }
 
 type headerExtractor string
 
-func (name headerExtractor) validate() error {
+func (name headerExtractor) Validate() error {
 	if name == "" {
 		return failure("no header name")
 	}
@@ -148,7 +149,7 @@ func Join(extractors ...Extractor) Extractor { return joinExtractor(extractors) 
 
 type joinExtractor []Extractor
 
-func (j joinExtractor) validate() error {
+func (j joinExtractor) Validate() error {
 	if len(j) == 0 {
 		return failure("nothing to join")
 	}

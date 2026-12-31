@@ -93,8 +93,8 @@ Install it with `go get github.com/muhadev/hookeep`.
 | Flutterwave | `providers.Flutterwave` | `FlutterwaveV3` for the v3 API. [Example](examples/flutterwave/main.go) |
 | OPay | `providers.OPay` | Payment callbacks signed in the body. Read its docs: only some fields are signed |
 | M-Pesa Express (STK push) | `providers.MpesaExpress` | **Callbacks aren't signed.** Read its docs first |
-| GitHub | `providers.GitHub` | |
-| Shopify | `providers.Shopify` | |
+| GitHub | `providers.GitHub` | Failed webhooks aren't resent unless you ask GitHub to |
+| Shopify | `providers.Shopify` | The shop is in `event.Header` |
 | Slack | `providers.Slack` | Events API. Answers the URL check |
 | Zoom | `providers.Zoom` | Answers the URL check |
 | WhatsApp, Messenger, Instagram | `providers.Meta` | Answers the URL check |
@@ -126,7 +126,7 @@ func saveEvent(ctx context.Context, event hookeep.Event) error {
 }
 ```
 
-This example is for Postgres and needs a unique constraint on `(source, event_key)`, so a resent event is saved only once. If saving fails, return the error: hookeep responds 500 and the provider resends.
+This example is for Postgres and needs a unique constraint on `(source, event_key)`, so a resent event is saved only once. If saving fails, return the error: hookeep responds 500, and most providers resend. GitHub doesn't, so [resend its failed webhooks yourself](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries).
 
 ## Testing
 
@@ -168,24 +168,25 @@ func TestStripe(t *testing.T) {
 | Situation | Response |
 |---|---|
 | Handler succeeds | 200 |
-| No handler for the event type | 200, and the event is ignored |
+| No handler for the event type | 200, and the event is ignored. The first of each type is logged as a warning |
 | Handler returns a `hookeep.Permanent` error | 200, so the provider stops resending |
 | Type or key can't be read | 400 |
 | Signature is wrong or missing | 401 |
 | Setup request, for providers that send them | The reply the provider expects |
 | Method isn't POST, or GET for a provider that uses it for setup | 405 |
-| Body is too large | 413 |
-| Handler returns any other error, or panics | 500, so the provider resends |
-| Too many requests at once | 503, so the provider resends |
+| Body is too large | 413. The limit is 1 MiB, or 25 MiB for GitHub and 3 MiB for Meta |
+| Handler returns any other error, or panics | 500, which asks the provider to resend |
+| Too many requests at once | 503, which asks the provider to resend |
 
 ## Security
 
 - Signatures are checked against the raw body before anything is parsed, routed or saved.
-- A missing verifier or empty secret stops your app at startup.
+- A missing verifier, an empty secret or a secret with a stray space or newline stops your app at startup.
 - hookeep never logs secrets, signatures, payloads or the text of handler errors. Log what you need inside your handler.
 - Some providers don't sign everything: Flutterwave v3 and M-Pesa sign nothing, and OPay signs only some fields. Confirm those payments through the provider's API.
-- An attacker who captures a request can send it to you again: within 5 minutes if the signature has a timestamp, at any time if it doesn't. The unique constraint above stops it from being saved twice.
-- Slow or stalled clients can't block real webhooks. Set `ReadTimeout` on your server, as in the example, to disconnect them.
+- An attacker who captures a request can send it to you again: within 5 minutes if the signature has a timestamp, at any time if it doesn't. The unique constraint above stops it from being saved twice, except for GitHub and Shopify: they don't sign the event ID, so an attacker can change it. Make those handlers safe to repeat.
+- Slow or stalled clients can't block webhooks up to 32 KiB, and one provider can't block another. Set `ReadTimeout` on your server, as in the example, to disconnect slow clients: enough of them could block larger webhooks.
+- The body size limit protects your server's memory. Change it with `MaxBodyBytes`.
 - A source accepts several secrets at once, so you can replace one without downtime.
 - hookeep uses only the standard library.
 

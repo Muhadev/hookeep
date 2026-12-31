@@ -165,7 +165,7 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 	// Anyone can send a request, so nothing here may let a slow or unverified
 	// client stop other webhooks. Small bodies are read without a limit, since
 	// a waiting client then costs little more than its connection.
-	bodyWasRead := s.limitReadTime(w, r)
+	s.limitReadTime(w, r)
 	limited := http.MaxBytesReader(w, r.Body, s.config.MaxBodyBytes)
 	size := int64(smallBodyBytes)
 	body, err := readUpTo(size, nil, limited)
@@ -196,7 +196,6 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 		log(slog.LevelWarn, "rejected a webhook: body could not be read")
 		return Unreadable, "", nil
 	}
-	bodyWasRead()
 
 	if !acquire(s.slots) {
 		log(slog.LevelWarn, "rejected a webhook: too many at once")
@@ -266,29 +265,22 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 }
 
 // limitReadTime disconnects the client if it takes too long to send the body.
-// Call the function it returns once the whole body has been read. If the
-// request is rejected before that, the limit stays, because net/http may still
-// read what is left.
-func (s *Source) limitReadTime(w http.ResponseWriter, r *http.Request) (bodyWasRead func()) {
+// The net/http package lifts the limit once the body has been read, so it
+// doesn't affect the handler.
+func (s *Source) limitReadTime(w http.ResponseWriter, r *http.Request) {
 	server, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
 	if server != nil && server.ReadTimeout > 0 && server.ReadTimeout <= s.keeper.readTimeout {
-		return func() {} // Already stricter, and setting ours would replace it.
+		return // Already stricter, and setting ours would replace it.
 	}
-	control := http.NewResponseController(w)
-	if err := control.SetReadDeadline(time.Now().Add(s.keeper.readTimeout)); err != nil {
-		// Without a server, as in tests, there is no connection to limit.
-		if server != nil && server.ReadTimeout <= 0 {
-			s.keeper.warnNoTimeout.Do(func() {
-				s.keeper.logger.LogAttrs(r.Context(), slog.LevelWarn,
-					"hookeep: can't disconnect slow clients, because middleware hides the connection: set ReadTimeout on your http.Server",
-					slog.String("source", s.config.Name))
-			})
-		}
-		return func() {}
+	err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.keeper.readTimeout))
+	// Without a server, as in tests, there is no connection to limit.
+	if err != nil && server != nil && server.ReadTimeout <= 0 {
+		s.keeper.warnNoTimeout.Do(func() {
+			s.keeper.logger.LogAttrs(r.Context(), slog.LevelWarn,
+				"hookeep: can't disconnect slow clients, because middleware hides the connection: set ReadTimeout on your http.Server",
+				slog.String("source", s.config.Name))
+		})
 	}
-	// An expired limit would stop net/http from noticing that the provider has
-	// disconnected, which is what cancels the handler's context.
-	return func() { _ = control.SetReadDeadline(time.Time{}) }
 }
 
 // readUpTo adds to body from r until it has size bytes or r ends.

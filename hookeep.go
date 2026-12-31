@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/muhadev/hookeep/internal/reason"
 )
 
 const (
@@ -263,11 +265,8 @@ func validate(v any) error {
 	return nil
 }
 
-// failure is an error whose text is fixed when hookeep is compiled. It can't
-// contain request data, so it is safe to log.
-type failure string
-
-func (f failure) Error() string { return string(f) }
+// failure is an error whose text is safe to log.
+type failure = reason.Fixed
 
 // HandlerFunc processes one event. It may run more than once for the same
 // event, so use [Event.Key] to make its work safe to repeat.

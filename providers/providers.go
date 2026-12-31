@@ -14,6 +14,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -23,6 +24,7 @@ import (
 	"fmt"
 
 	"github.com/muhadev/hookeep"
+	"github.com/muhadev/hookeep/internal/reason"
 	"github.com/muhadev/hookeep/internal/testsign"
 )
 
@@ -195,7 +197,8 @@ func MpesaExpress(urlSecret string, others ...string) hookeep.SourceConfig {
 const MpesaExpressResult = "stkCallback"
 
 // GitHub receives GitHub webhooks. Set the webhook's content type to
-// application/json. The event type is GitHub's event name, such as "push".
+// application/json: the other choice, a web form, is rejected. The event type is
+// GitHub's event name, such as "push".
 //
 // The type and key come from headers that GitHub doesn't sign, so someone who
 // captured a request could change them. Make handlers safe to repeat, and don't
@@ -215,8 +218,15 @@ func GitHub(secret string, others ...string) hookeep.SourceConfig {
 			Encoding:  hookeep.Hex,
 			Secrets:   hookeep.NewSecrets(secret, others...),
 		},
-		Type: hookeep.FromHeader("X-GitHub-Event"),
-		Key:  hookeep.FromHeader("X-GitHub-Delivery"),
+		Type: hookeep.ExtractorFunc(func(r hookeep.Request) (string, error) {
+			// Webhooks made through GitHub's API are forms unless you ask for
+			// JSON. Handlers expect JSON, and might drop the event.
+			if bytes.HasPrefix(r.Body, []byte("payload=")) {
+				return "", reason.Fixed("body is a web form: set the webhook's content type to application/json")
+			}
+			return hookeep.FromHeader("X-GitHub-Event").Extract(r)
+		}),
+		Key: hookeep.FromHeader("X-GitHub-Delivery"),
 	}
 }
 
@@ -265,7 +275,8 @@ func Slack(signingSecret string, others ...string) hookeep.SourceConfig {
 		// Messages about the app itself, such as app_rate_limited, have only an
 		// outer type.
 		Type: firstOf(hookeep.FromJSON("event", "type"), hookeep.FromJSON("type")),
-		Key:  hookeep.FromJSON("event_id"),
+		// Those messages have no ID either, but contain the time.
+		Key: firstOf(hookeep.FromJSON("event_id"), hookeep.BodyHash()),
 		Setup: hookeep.Setup{Post: func(_ context.Context, r hookeep.Request) (hookeep.Reply, bool, error) {
 			var body struct{ Type, Challenge string }
 			if json.Unmarshal(r.Body, &body) != nil || body.Type != "url_verification" {

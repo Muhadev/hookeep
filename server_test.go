@@ -279,6 +279,41 @@ func TestNoLeaksUnderMixedLoad(t *testing.T) {
 	}
 }
 
+// The client declares a body that is too large, and then stalls.
+func TestDeclaredSizeIsCheckedFirst(t *testing.T) {
+	for _, tt := range []struct {
+		method   string
+		declared int
+		timeout  time.Duration
+		status   string
+	}{
+		{"POST", 1 << 30, time.Hour, "413"}, // Rejected without waiting.
+		// net/http waits for small leftovers, so the timeout must end that.
+		{"POST", 1000, 100 * time.Millisecond, "413"},
+		{"PUT", 1000, 100 * time.Millisecond, "405"},
+	} {
+		ts := newTestSource(t, Config{MaxBodyBytes: 100, ReadTimeout: tt.timeout}, func(context.Context, Event) error { return nil })
+		conn, err := net.Dial("tcp", startServerWithoutTimeout(t, ts).Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		fmt.Fprintf(conn, "%s / HTTP/1.1\r\nHost: test\r\nContent-Length: %d\r\n\r\n", tt.method, tt.declared)
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		response, err := io.ReadAll(conn)
+		if err != nil || !strings.HasPrefix(string(response), "HTTP/1.1 "+tt.status) {
+			t.Errorf("%s, %d bytes declared: response = %q, %v, want a %s", tt.method, tt.declared, response, err, tt.status)
+		}
+	}
+}
+
+func startServerWithoutTimeout(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	return server
+}
+
 // hidden is a ResponseWriter from middleware that forgot the Unwrap method.
 type hidden struct{ http.ResponseWriter }
 

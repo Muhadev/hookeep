@@ -308,6 +308,49 @@ func TestMetaSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
+// GitHub can send webhooks as web forms, which handlers wouldn't understand.
+func TestGitHubForm(t *testing.T) {
+	var logs strings.Builder
+	config := GitHub("secret")
+	keeper, err := hookeep.New(hookeep.Config{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := keeper.Source(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.Handle("push", func(context.Context, hookeep.Event) error {
+		t.Error("the handler got a form")
+		return nil
+	})
+	for _, event := range []string{"push", "ping"} { // Also if it has no handler.
+		r := hookeeptest.NewRequest(t, config, "/", "payload=%7B%7D")
+		r.Header.Set("X-GitHub-Event", event)
+		r.Header.Set("X-GitHub-Delivery", "1")
+		w := httptest.NewRecorder()
+		if source.ServeHTTP(w, r); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", event, w.Code)
+		}
+	}
+	if !strings.Contains(logs.String(), "application/json") {
+		t.Errorf("the log doesn't say what to change: %s", &logs)
+	}
+}
+
+// Slack's message about rate limits has no event_id.
+func TestSlackRateLimited(t *testing.T) {
+	config := Slack("secret")
+	sample := func(name, minute string) hookeeptest.Sample {
+		body := `{"token":"x","type":"app_rate_limited","team_id":"T1","minute_rate_limited":` + minute + `,"api_app_id":"A1"}`
+		return hookeeptest.Sample{
+			Name: name, Body: []byte(body), SentAt: time.Now(),
+			Header: hookeeptest.NewRequest(t, config, "/", body).Header,
+		}
+	}
+	hookeeptest.Check(t, config, sample("first", "1518467820"), sample("a minute later", "1518467880"), sample("first, resent", "1518467820"))
+}
+
 func TestShopifyShop(t *testing.T) {
 	config := Shopify("secret")
 	keeper, err := hookeep.New(hookeep.Config{})

@@ -516,3 +516,39 @@ func TestUnhandledTypesWarnOnce(t *testing.T) {
 		t.Errorf("%d warnings for many types, want %d", n, maxTypeSet)
 	}
 }
+
+func TestKeepHeadersRefusesEverySignature(t *testing.T) {
+	keeper, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hex32 := strings.Repeat("ab", 32)
+	for header, verifier := range map[string]Verifier{
+		"X-A":               HMAC{Header: "X-A", Algorithm: SHA256, Encoding: Hex, Secrets: NewSecrets("a")},
+		"X-B":               TimestampedHMAC{Header: "X-B", Algorithm: SHA256, Secrets: NewSecrets("a")},
+		"webhook-signature": StandardWebhooks{Secrets: NewSecrets("YWJj")},
+		"svix-signature":    StandardWebhooks{Secrets: NewSecrets("YWJj"), HeaderPrefix: "svix-"},
+		"X-C":               Ed25519{Header: "X-C", PublicKeys: []string{hex32}},
+		"X-D":               SharedSecret{Header: "X-D", Secrets: NewSecrets("a")},
+	} {
+		config := SourceConfig{Name: header, Verifier: verifier, Type: FromJSON("type"), Key: FromJSON("id"), KeepHeaders: []string{header}}
+		if _, err := keeper.Source(config); err == nil {
+			t.Errorf("%T: may keep its signature header", verifier)
+		}
+		config.KeepHeaders = []string{"X-Other"}
+		if _, err := keeper.Source(config); err != nil { // So the error above is about the header.
+			t.Errorf("%T: %v", verifier, err)
+		}
+	}
+}
+
+func TestEmptyBodyIsExplained(t *testing.T) {
+	ts := newTestSource(t, Config{}, func(context.Context, Event) error { return nil })
+	const hint = "no middleware reads it first"
+	if w := send(ts, "POST", "wrong", strings.NewReader(goodBody)); w.Code != 401 || strings.Contains(ts.logs.String(), hint) {
+		t.Errorf("wrong secret: status = %d, logs = %s", w.Code, &ts.logs)
+	}
+	if w := send(ts, "POST", "wrong", strings.NewReader("")); w.Code != 401 || !strings.Contains(ts.logs.String(), hint) {
+		t.Errorf("empty body: status = %d, logs = %s", w.Code, &ts.logs)
+	}
+}

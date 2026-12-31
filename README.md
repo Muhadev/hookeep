@@ -93,7 +93,7 @@ Install it with `go get github.com/muhadev/hookeep`.
 | Flutterwave | `providers.Flutterwave` | `FlutterwaveV3` for the v3 API. [Example](examples/flutterwave/main.go) |
 | OPay | `providers.OPay` | Payment callbacks signed in the body. Read its docs: only some fields are signed |
 | M-Pesa Express (STK push) | `providers.MpesaExpress` | **Callbacks aren't signed.** Read its docs first |
-| GitHub | `providers.GitHub` | Failed webhooks aren't resent unless you ask GitHub to |
+| GitHub | `providers.GitHub` | Set the content type to `application/json`. Failed webhooks aren't resent unless you ask GitHub to |
 | Shopify | `providers.Shopify` | The shop is in `event.Header` |
 | Slack | `providers.Slack` | Events API. Answers the URL check |
 | Zoom | `providers.Zoom` | Answers the URL check |
@@ -187,7 +187,7 @@ func TestStripe(t *testing.T) {
 - An attacker who captures a request can send it to you again: within 5 minutes if the signature has a timestamp, at any time if it doesn't. The unique constraint above stops it from being saved twice, except for GitHub and Shopify: they don't sign the event ID, so an attacker can change it. Make those handlers safe to repeat.
 - Slow clients are disconnected after 10 seconds, and one provider can't block another. An attacker with many connections can still get webhooks over 32 KiB rejected, so limit connections in your proxy if you expect abuse.
 - The body size limit protects your server's memory. Change it with `MaxBodyBytes`.
-- A source accepts several secrets at once, so you can replace one without downtime.
+- A source accepts several secrets at once, so you can replace one without downtime. The ready-made Zoom, Meta and Discord setups take only one.
 - hookeep uses only the standard library.
 
 See [docs/security.md](docs/security.md) for the threats covered, the tests behind each claim and what your app must do. [docs/benchmarks.md](docs/benchmarks.md) has performance numbers.

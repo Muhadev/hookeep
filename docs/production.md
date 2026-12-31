@@ -39,7 +39,9 @@ func serve(server *http.Server) error {
 
 ## Replacing a secret
 
-A source can accept the old and new secrets at the same time:
+A source can accept the old and new secrets at the same time. The ready-made Zoom, Meta and Discord setups take only one, so webhooks may be rejected while you switch.
+
+For example:
 
 ```go
 secrets := []string{os.Getenv("STRIPE_WEBHOOK_SECRET")}
@@ -67,6 +69,7 @@ GitHub never resends by itself. Within 3 days, [resend its failed webhooks](http
 
 - The proxy must pass the body and the signature header through unchanged.
 - Its body size limit should be at least hookeep's: 1 MiB by default, 25 MiB for GitHub and 3 MiB for Meta.
+- Middleware in your own app must not read the body before hookeep does.
 - To restrict requests to a provider's published IP addresses, do it in the proxy. Verify signatures as well.
 
 ## What to watch
@@ -75,8 +78,8 @@ hookeep logs to `slog`. Useful alerts:
 
 | Log message | Meaning |
 |---|---|
-| `verification failed`, many at once | A secret changed, or someone is sending fake webhooks |
-| `can't read the event type` or `key` | The provider changed its format. Most providers will keep resending these |
+| `verification failed`, many at once | A secret changed, or someone is sending fake webhooks. If it adds that the body is empty, middleware may have read it first |
+| `can't read the event type` or `key` | The provider changed its format, or GitHub is set to send forms instead of JSON. Most providers will keep resending these |
 | `handler failed` | Your handler returned an error, and most providers will resend |
 | `handler failed permanently` | Your handler returned a `Permanent` error, and the event will not be resent |
 | `too many at once` | This source's handlers are too slow, or `MaxConcurrent` is too low |

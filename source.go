@@ -144,6 +144,10 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 		}
 	}()
 
+	// Do this before any reply: net/http may read what is left of the body
+	// before it sends one, however slowly it arrives.
+	s.limitReadTime(w, r)
+
 	if r.Method == http.MethodGet && s.config.Setup.Get != nil {
 		if !acquire(s.slots) {
 			log(slog.LevelWarn, "rejected a setup request: too many at once")
@@ -162,10 +166,17 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 		return MethodNotAllowed, "", nil
 	}
 
+	tooLarge := func() (Outcome, string, *Reply) {
+		log(slog.LevelWarn, "rejected a webhook: body is too large")
+		return TooLarge, "", nil
+	}
+
 	// Anyone can send a request, so nothing here may let a slow or unverified
 	// client stop other webhooks. Small bodies are read without a limit, since
 	// a waiting client then costs little more than its connection.
-	s.limitReadTime(w, r)
+	if r.ContentLength > s.config.MaxBodyBytes {
+		return tooLarge() // The client says so itself, so don't wait for it.
+	}
 	limited := http.MaxBytesReader(w, r.Body, s.config.MaxBodyBytes)
 	size := int64(smallBodyBytes)
 	body, err := readUpTo(size, nil, limited)
@@ -186,8 +197,7 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 	}
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			log(slog.LevelWarn, "rejected a webhook: body is too large")
-			return TooLarge, "", nil
+			return tooLarge()
 		}
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			log(slog.LevelWarn, "rejected a webhook: body was sent too slowly")
@@ -205,7 +215,11 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 	request := Request{URL: r.URL, Header: r.Header, Body: body}
 
 	if err := s.config.Verifier.Verify(r.Context(), request); err != nil {
-		log(slog.LevelWarn, "rejected a webhook: verification failed", reason(err))
+		message := "rejected a webhook: verification failed"
+		if len(body) == 0 { // Otherwise people would suspect their secret.
+			message += ", and the body is empty: check that no middleware reads it first"
+		}
+		log(slog.LevelWarn, message, reasonFor(err))
 		return Unverified, "", nil
 	}
 
@@ -223,7 +237,7 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 
 	name, err := extract(s.config.Type, request)
 	if err != nil {
-		log(slog.LevelError, "rejected a webhook: can't read the event type", reason(err))
+		log(slog.LevelError, "rejected a webhook: can't read the event type", reasonFor(err))
 		return Unreadable, "", nil
 	}
 	handler := s.handlers[name]
@@ -241,7 +255,7 @@ func (s *Source) receive(w http.ResponseWriter, r *http.Request) (outcome Outcom
 	key, err := extract(s.config.Key, request)
 	if err != nil {
 		log(slog.LevelError, "rejected a webhook: can't read the event key",
-			slog.String("type", eventType), reason(err))
+			slog.String("type", eventType), reasonFor(err))
 		return Unreadable, eventType, nil
 	}
 
@@ -315,9 +329,9 @@ func acquire(slots chan struct{}) bool {
 
 func release(slots chan struct{}) { <-slots }
 
-// reason describes why a request was rejected. Errors from custom code may
+// reasonFor describes why a request was rejected. Errors from custom code may
 // contain request data, so their text is left out.
-func reason(err error) slog.Attr {
+func reasonFor(err error) slog.Attr {
 	if f, ok := errors.AsType[failure](err); ok {
 		return slog.String("reason", string(f))
 	}

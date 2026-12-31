@@ -14,12 +14,18 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         go: ["1.26.x", "1.27.x"]
+        include:
+          - os: windows-latest
+            go: "1.27.x"
+          - os: macos-latest
+            go: "1.27.x"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

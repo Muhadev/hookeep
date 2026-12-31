@@ -10,6 +10,8 @@ Run these before you open a pull request:
 go vet ./... && go test -race ./...
 ```
 
+You can use Linux, macOS or Windows. CI runs the tests on all three.
+
 - The core uses only the standard library.
 - A new provider needs links to its official docs for the signature, event type, key and resends. Leave out anything the docs don't confirm, or say so in the doc comment. Provider code goes in `providers`, never in the core.
 - Nothing may log secrets, signatures, payloads, or the text of errors from the user's code.

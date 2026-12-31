@@ -196,7 +196,7 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 
 ## Requirements
 
-Supports the two latest Go releases, currently 1.26 and 1.27.
+Supports the two latest Go releases, currently 1.26 and 1.27. Tested on Linux, macOS and Windows.
 
 Before v1.0, a new minor version may change the API. The [changelog](CHANGELOG.md) says how to update. To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -37,7 +37,7 @@ func OPay(secretKey string, others ...string) hookeep.SourceConfig {
 		Name: "opay",
 		Verifier: opayVerifier{
 			startupCheck: startupCheck{Header: "none", Secrets: hookeep.NewSecrets(secretKey, others...)},
-			secrets:      append([]string{secretKey}, others...),
+			secrets:      func() []string { return append([]string{secretKey}, others...) },
 		},
 		Type: hookeep.FromJSON("type"),
 		Key: hookeep.ExtractorFunc(func(r hookeep.Request) (string, error) {
@@ -60,7 +60,7 @@ type startupCheck = hookeep.SharedSecret
 
 type opayVerifier struct {
 	startupCheck
-	secrets []string
+	secrets func() []string // A function, so that printing it shows nothing.
 }
 
 func (v opayVerifier) Verify(_ context.Context, r hookeep.Request) error {
@@ -69,7 +69,7 @@ func (v opayVerifier) Verify(_ context.Context, r hookeep.Request) error {
 		return err
 	}
 	matched := false
-	for _, secret := range v.secrets {
+	for _, secret := range v.secrets() {
 		if strings.TrimSpace(secret) == "" {
 			return errors.New("empty secret")
 		}
@@ -93,7 +93,7 @@ func (v opayVerifier) SignTest(r *testsign.Request) error {
 	if err != nil {
 		return err
 	}
-	if envelope["sha512"], err = json.Marshal(hex.EncodeToString(p.sign(v.secrets[0]))); err != nil {
+	if envelope["sha512"], err = json.Marshal(hex.EncodeToString(p.sign(v.secrets()[0]))); err != nil {
 		return err
 	}
 	r.Body, err = json.Marshal(envelope)

@@ -21,6 +21,8 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 | Panic in a handler | Recovered, and the response is 500 | `TestResponses`, `TestNoLeaksUnderMixedLoad` |
 | Secrets or customer data in logs and responses | Never written, including the text of your errors and panics | `TestResponses`, `TestCustomErrorTextIsNotLogged`, `TestPrintingHidesSecretsAndPayloads` |
 | Metrics filled with made-up event types, or holding customer data | `Observe` gets the type only for verified events with a handler, and never gets secrets, payloads or keys | `TestObserve` |
+| Secrets shown when you print or log a source or its configuration | Every printer sees a placeholder, even inside your own types | `TestPrintingHidesSecrets`, `TestPrintingHidesNestedSecrets` |
+| A weaker check used by mistake | Weaker signatures have their own names, such as `PaystackDeprecated`, and are never a fallback | By code review |
 | Compromised dependency | None are used. CI actions are pinned to commits and have read-only access | The `lint` job in [ci.yml](../.github/workflows/ci.yml) |
 
 ## What your app must do
@@ -31,7 +33,7 @@ A webhook endpoint is public, and anyone can send it a request. This page lists 
 - **Prefer keys from the signed body.** Headers usually aren't signed, so an attacker can change them. That applies to the type and key from GitHub and Shopify.
 - **Confirm payments with the provider's API** before giving value, above all with `SharedSecret`, `URLSecret` and OPay, which signs only some fields.
 - **Keep secret URLs out of logs.** With `URLSecret`, the secret is part of the address, which proxies and web servers often log.
-- **Protect saved payloads.** They can contain personal data.
+- **Protect saved payloads.** They can contain personal data. Printing an `Event` hides its payload, but not if you keep it in an unexported field of your own type.
 - **Expect log noise.** Each rejected request writes one warning, so an attacker can fill your logs. Rate limit the endpoint, or raise the log level, if that matters to you.
 
 ## What hasn't been done

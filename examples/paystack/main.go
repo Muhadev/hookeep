@@ -1,9 +1,11 @@
-// Command paystack receives Paystack webhooks.
+// Command paystack receives Paystack webhooks. It expects the current signature
+// unless it is run with -deprecated.
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"log"
 	"net/http"
 	"os"
@@ -14,16 +16,19 @@ import (
 )
 
 func main() {
+	deprecated := flag.Bool("deprecated", false, "expect the older X-Paystack-Signature header")
+	flag.Parse()
+
 	keeper, err := hookeep.New(hookeep.Config{})
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	// Use the current signature if there is a signing secret, and otherwise the
-	// deprecated one. Never accept both, because an attacker could then choose
-	// the weaker one.
+	// The weaker signature must be asked for. Falling back to it when a secret
+	// is missing would turn a mistake in the settings into a security problem,
+	// and accepting both would let an attacker choose the weaker one.
 	config := providers.Paystack(os.Getenv("PAYSTACK_SIGNING_SECRET"))
-	if os.Getenv("PAYSTACK_SIGNING_SECRET") == "" {
+	if *deprecated {
 		config = providers.PaystackDeprecated(os.Getenv("PAYSTACK_SECRET_KEY"))
 	}
 	paystack, err := keeper.Source(config)

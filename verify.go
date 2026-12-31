@@ -79,14 +79,28 @@ func (f VerifierFunc) validate() error {
 // matches any of them, so a secret can be replaced without downtime. Printing
 // or logging Secrets never shows the values.
 type Secrets struct {
-	values []string
+	// A function, because fmt and other printers show the contents of every
+	// other type when it is inside an unexported field, where they can't call
+	// String.
+	get func() []string
+}
+
+func (s Secrets) values() []string {
+	if s.get == nil {
+		return nil
+	}
+	return s.get()
+}
+
+func secretsOf(values []string) Secrets {
+	return Secrets{get: func() []string { return values }}
 }
 
 // NewSecrets returns the given secrets. Every value must be non-empty:
 // [Keeper.Source] rejects an empty one, which usually means that an
 // environment variable is not set.
 func NewSecrets(current string, others ...string) Secrets {
-	return Secrets{values: append([]string{current}, others...)}
+	return secretsOf(append([]string{current}, others...))
 }
 
 // String returns a placeholder instead of the secrets.
@@ -99,10 +113,10 @@ func (s Secrets) GoString() string { return s.String() }
 func (s Secrets) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
 func (s Secrets) validate() error {
-	if len(s.values) == 0 {
+	if len(s.values()) == 0 {
 		return failure("no secrets")
 	}
-	for _, value := range s.values {
+	for _, value := range s.values() {
 		if strings.TrimSpace(value) == "" {
 			return failure("a secret is empty")
 		}
@@ -169,7 +183,7 @@ func validateHMAC(header string, algorithm Algorithm, secrets Secrets) error {
 // under any of the secrets.
 func matchHMAC(algorithm Algorithm, secrets Secrets, signatures [][]byte, parts ...[]byte) bool {
 	matched := false
-	for _, secret := range secrets.values {
+	for _, secret := range secrets.values() {
 		mac := hmac.New(algorithm.new(), []byte(secret))
 		for _, part := range parts {
 			mac.Write(part)
@@ -400,10 +414,7 @@ func (v StandardWebhooks) Verify(ctx context.Context, r Request) error {
 	if err != nil {
 		return err
 	}
-	prefix := v.HeaderPrefix
-	if prefix == "" {
-		prefix = "webhook-"
-	}
+	prefix := v.headerPrefix()
 	id, err := r.header(prefix + "id")
 	if err != nil {
 		return err
@@ -455,13 +466,20 @@ func (v StandardWebhooks) validate() error {
 	return err
 }
 
+func (v StandardWebhooks) headerPrefix() string {
+	if v.HeaderPrefix == "" {
+		return "webhook-"
+	}
+	return v.HeaderPrefix
+}
+
 // keys decodes the secrets.
 func (v StandardWebhooks) keys() (Secrets, error) {
 	if err := v.Secrets.validate(); err != nil {
 		return Secrets{}, err
 	}
-	var keys Secrets
-	for _, secret := range v.Secrets.values {
+	var keys []string
+	for _, secret := range v.Secrets.values() {
 		key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
 		if err != nil {
 			return Secrets{}, failure("a secret is not valid base64")
@@ -469,9 +487,9 @@ func (v StandardWebhooks) keys() (Secrets, error) {
 		if len(key) == 0 {
 			return Secrets{}, failure("a secret is empty")
 		}
-		keys.values = append(keys.values, string(key))
+		keys = append(keys, string(key))
 	}
-	return keys, nil
+	return secretsOf(keys), nil
 }
 
 // Ed25519 verifies a header that holds a hex Ed25519 signature, which is made
@@ -557,7 +575,7 @@ func matchSecret(secrets Secrets, value string) error {
 	// secret's length.
 	got := sha256.Sum256([]byte(value))
 	matched := false
-	for _, secret := range secrets.values {
+	for _, secret := range secrets.values() {
 		want := sha256.Sum256([]byte(secret))
 		if hmac.Equal(got[:], want[:]) {
 			matched = true
@@ -608,7 +626,7 @@ func (v URLSecret) validate() error {
 	if err := v.Secrets.validate(); err != nil {
 		return err
 	}
-	for _, secret := range v.Secrets.values {
+	for _, secret := range v.Secrets.values() {
 		if len(secret) < minURLSecret {
 			return failure("a URL secret is shorter than 32 characters")
 		}

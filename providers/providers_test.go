@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -262,6 +263,33 @@ func TestMissingSecrets(t *testing.T) {
 		}
 		if _, err := keeper.Source(config); err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestPrintingHidesSecrets(t *testing.T) {
+	const secret = "0123456789abcdef0123456789abcdef"
+	type app struct{ config hookeep.SourceConfig }
+	for _, config := range []hookeep.SourceConfig{
+		Stripe(secret, secret), Paystack(secret), PaystackDeprecated(secret), Flutterwave(secret), FlutterwaveV3(secret),
+		OPay(secret, secret), MpesaExpress(secret), GitHub(secret), Shopify(secret), Slack(secret), Zoom(secret),
+		Meta(secret, secret), StandardWebhooks("a", secret), Svix("b", secret),
+	} {
+		keeper, err := hookeep.New(hookeep.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := keeper.Source(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		for _, value := range []any{config, config.Verifier, source, app{config}} {
+			fmt.Fprintf(&out, "%v %+v %#v", value, value, value)
+			slog.New(slog.NewTextHandler(&out, nil)).Info("text", "value", value)
+		}
+		if strings.Contains(out.String(), secret) {
+			t.Errorf("%s: printing shows the secret", config.Name)
 		}
 	}
 }

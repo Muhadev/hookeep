@@ -36,10 +36,7 @@ func signTest(verifier any, r *testsign.Request) error {
 		if err != nil {
 			return err
 		}
-		prefix := v.HeaderPrefix
-		if prefix == "" {
-			prefix = "webhook-"
-		}
+		prefix := v.headerPrefix()
 		// The same body gets the same ID, as if the provider had resent it.
 		hash := sha256.Sum256(r.Body)
 		id := "msg_" + hex.EncodeToString(hash[:12])
@@ -55,9 +52,9 @@ func signTest(verifier any, r *testsign.Request) error {
 		message := append([]byte(v.Timestamp.signTest(r, timestamp)), r.Body...)
 		r.Header.Set(v.Header, hex.EncodeToString(ed25519.Sign(key, message)))
 	case SharedSecret:
-		r.Header.Set(v.Header, v.Secrets.values[0])
+		r.Header.Set(v.Header, v.Secrets.values()[0])
 	case URLSecret:
-		r.URL.Path = strings.TrimSuffix(r.URL.Path, "/") + "/" + v.Secrets.values[0]
+		r.URL.Path = strings.TrimSuffix(r.URL.Path, "/") + "/" + v.Secrets.values()[0]
 	default:
 		return failure("it isn't one of hookeep's own verifiers, so sign the request yourself")
 	}
@@ -65,7 +62,7 @@ func signTest(verifier any, r *testsign.Request) error {
 }
 
 func signHMAC(algorithm Algorithm, secrets Secrets, before string, body []byte) []byte {
-	mac := hmac.New(algorithm.new(), []byte(secrets.values[0]))
+	mac := hmac.New(algorithm.new(), []byte(secrets.values()[0]))
 	mac.Write([]byte(before))
 	mac.Write(body)
 	return mac.Sum(nil)

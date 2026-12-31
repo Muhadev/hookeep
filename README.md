@@ -89,7 +89,7 @@ Install it with `go get github.com/muhadev/hookeep`.
 | Provider | Use | Notes |
 |---|---|---|
 | Stripe | `providers.Stripe` | |
-| Paystack | `providers.Paystack` | `PaystackDeprecated` for the older signature. [Example](examples/paystack/main.go) |
+| Paystack | `providers.Paystack` | `PaystackDeprecated` for the older signature, which is never used as a fallback. [Example](examples/paystack/main.go) |
 | Flutterwave | `providers.Flutterwave` | `FlutterwaveV3` for the v3 API. [Example](examples/flutterwave/main.go) |
 | OPay | `providers.OPay` | Payment callbacks signed in the body. Read its docs: only some fields are signed |
 | M-Pesa Express (STK push) | `providers.MpesaExpress` | **Callbacks aren't signed.** Read its docs first |

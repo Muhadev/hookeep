@@ -2,6 +2,7 @@ package hookeep
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,24 @@ import (
 )
 
 const marker = "do-not-leak"
+
+// Printers can't call String on a value in an unexported field.
+func TestPrintingHidesNestedSecrets(t *testing.T) {
+	source := newTestSource(t, Config{}, func(context.Context, Event) error { return nil }).Source
+	source.config.Verifier = HMAC{Secrets: NewSecrets(marker)}
+	type app struct {
+		config  SourceConfig
+		secrets Secrets
+	}
+	for _, value := range []any{source, *source, app{source.config, NewSecrets(marker)}} {
+		var out bytes.Buffer
+		fmt.Fprintf(&out, "%v %+v %#v", value, value, value)
+		slog.New(slog.NewTextHandler(&out, nil)).Info("text", "value", value)
+		if strings.Contains(out.String(), marker) {
+			t.Errorf("printing a %T shows the secret", value)
+		}
+	}
+}
 
 func TestPrintingHidesSecretsAndPayloads(t *testing.T) {
 	secrets := NewSecrets(marker, marker+"-old")
